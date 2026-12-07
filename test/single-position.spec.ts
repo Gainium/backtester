@@ -81,7 +81,7 @@ function expectOnePositionPerPair(r: DCABacktestingResult) {
 }
 
 describe('single position per pair (1.12.0)', () => {
-  it('ASAP + cooldown: entries every cooldown from the LAST entry, one deal per pair, no safety orders', async () => {
+  it('ASAP + cooldown: entries every cooldown from the LAST entry, one deal per pair, no DCA orders', async () => {
     const r = await run({
       name: 'asap-cooldown',
       symbols: [one],
@@ -99,7 +99,7 @@ describe('single position per pair (1.12.0)', () => {
       expect(d.positionEntries).to.equal(entries.length)
       expect(
         d.filledOrders.filter((o) => o.type === DCAOrderTypeEnum.dca),
-        'safety orders are off',
+        'DCA orders are off',
       ).to.have.length(0)
       expect(entries.slice(1).every((o) => o.positionEntry)).to.equal(true)
       for (let i = 1; i < entries.length; i++) {

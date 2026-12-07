@@ -3235,7 +3235,7 @@ export abstract class Strategy implements StrategyInterface {
    * host's approval), is sized like the base order and fills like one — a
    * market fill at the price this start path fills base orders at, with the
    * same slippage and fee. The fill then grows the position exactly as a
-   * safety-order fill grows a deal: balances, usage, average, the take-profit
+   * DCA-order fill grows a deal: balances, usage, average, the take-profit
    * rebuilt for the whole position (multi-TP re-split), the stop line moved,
    * and a trailing take-profit's best price reset.
    */
@@ -3368,7 +3368,7 @@ export abstract class Strategy implements StrategyInterface {
       max: Math.max(d.levels.max, complete),
     }
     // §3.4.3: the target moved — a trail re-bases from the next price, as the
-    // engine does on a safety-order or entry fill
+    // engine does on a DCA-order or entry fill
     d.bestPrice = 0
     d = this.updateDeal(d, {
       open: price,
@@ -3378,7 +3378,7 @@ export abstract class Strategy implements StrategyInterface {
       time,
       symbol: s,
     })
-    // §3.4.4: the take profit for the whole position, as after a safety order
+    // §3.4.4: the take profit for the whole position, as after a DCA order
     if (
       this.settings.useTp &&
       (this.settings.dealCloseCondition === CloseConditionEnum.tp ||
@@ -4535,7 +4535,7 @@ export abstract class Strategy implements StrategyInterface {
   }
 
   /**
-   * After a fill that grew the deal (a safety order, or a single-position
+   * After a fill that grew the deal (a DCA order, or a single-position
    * entry): drop filled orders from the active ones, close the history rows
    * of orders that were replaced, add the new ones and move the stop line.
    */

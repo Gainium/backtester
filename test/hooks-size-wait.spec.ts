@@ -25,7 +25,7 @@ import type {
 
 /**
  * 1.9.0 host hooks: a size multiplier on an approved entry scales the new
- * deal's base order and every safety order (base / quote / usd size types,
+ * deal's base order and every DCA order (base / quote / usd size types,
  * DCA and Combo); `hostRequestEntry` lets a host attempt an entry at a later
  * bar through every engine gate.
  */
@@ -169,7 +169,7 @@ describe('engine hooks — deal size multiplier (1.9.0)', () => {
     ],
     ['usd', { orderSizeType: OrderSizeTypeEnum.usd }],
   ] as [string, Partial<DCABotSettings>][]) {
-    it(`DCA ${label}: ×2 doubles the base order and every safety order`, async () => {
+    it(`DCA ${label}: ×2 doubles the base order and every DCA order`, async () => {
       const plain = await first(s)
       const sized = await first(s, () => ({ approve: true, sizeMultiplier: 2 }))
       expect(plain, 'a deal opens').to.not.equal(undefined)
@@ -234,7 +234,7 @@ describe('engine hooks — deal size multiplier (1.9.0)', () => {
     expect(r.deals.length).to.equal(0)
   })
 
-  it('Combo: ×2 doubles the base order and the safety levels', async () => {
+  it('Combo: ×2 doubles the base order and the DCA levels', async () => {
     const combo = {
       gridLevel: '3',
       baseGridLevels: '3',

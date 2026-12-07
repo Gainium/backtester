@@ -217,7 +217,7 @@ export const buildCases = (n: number): IndicatorCase[] => [
     intervals: [fourH],
   },
   {
-    // safety orders placed by an indicator, deal started by a 4h one
+    // DCA orders placed by an indicator, deal started by a 4h one
     name: 'dca-by-indicator',
     settings: {
       ...ti,

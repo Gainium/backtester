@@ -1303,7 +1303,7 @@ export interface DCABotSettings extends BaseSettings {
   /**
    * 1.12.0 — single position per pair (DCA only; combo and hedge ignore it).
    * A start signal on a pair whose position is open adds an ENTRY to it
-   * (sized and filled like the base order) instead of opening a deal. Safety
+   * (sized and filled like the base order) instead of opening a deal. DCA
    * orders are off while it is on.
    */
   singlePosition?: boolean
@@ -1740,7 +1740,7 @@ export type PreparedGrid = {
   filledTime?: number
   startTime?: number
   dealId?: string
-  // Order origin, so chart consumers can tell a DCA/base/safety/TP order apart
+  // Order origin, so chart consumers can tell a base/DCA/TP order apart
   // from a combo minigrid order (e.g. `DCAOrderTypeEnum.grid`). `minigridId`
   // ties a grid order to its `mingrids[]` entry.
   type?: DCAOrderTypeEnum
@@ -1883,7 +1883,7 @@ export type BarHookContext = {
  */
 /**
  * 1.9.0 — an approval may carry a size multiplier for the new deal: its base
- * order and every safety order are scaled by it (base / quote / usd size types,
+ * order and every DCA order are scaled by it (base / quote / usd size types,
  * not with risk/reward sizing; 0.1–3). A plain boolean still works.
  */
 export type NewDealApprovalAnswer = {

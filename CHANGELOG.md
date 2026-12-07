@@ -102,7 +102,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Hedge backtests with the shared take profit or stop loss: each leg's candles are now processed in time order. The legs were merged by position instead of by time, so legs on different timeframes, or with indicators that need a different amount of history, were replayed out of order. Deals could then end before they started, or fill more safety orders than the maximum.
+- Hedge backtests with the shared take profit or stop loss: each leg's candles are now processed in time order. The legs were merged by position instead of by time, so legs on different timeframes, or with indicators that need a different amount of history, were replayed out of order. Deals could then end before they started, or fill more DCA orders than the maximum.
 
 ## [1.28.0] - 2026-11-01
 
@@ -482,9 +482,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Single position per pair (DCA).** New settings `singlePosition` and `maxPositionEntries` (a string; `''` / `'0'` = no limit, counting the base order). While `singlePosition` is on, a bot holds at most one open deal per pair: a start signal on a pair whose position is open — ASAP, indicators, timer, multi-pair, or `hostRequestEntry` — adds an **entry** to it instead of opening a deal. An entry is sized and filled like the base order (same size, market fill at the price that start condition fills base orders at, same slippage and fee) and grows the position like a safety-order fill: average, balances and usage are recalculated, the take profit is rebuilt for the whole position (multi-TP re-split, same fee adjustment) and a trailing take profit's best price is reset.
+- **Single position per pair (DCA).** New settings `singlePosition` and `maxPositionEntries` (a string; `''` / `'0'` = no limit, counting the base order). While `singlePosition` is on, a bot holds at most one open deal per pair: a start signal on a pair whose position is open — ASAP, indicators, timer, multi-pair, or `hostRequestEntry` — adds an **entry** to it instead of opening a deal. An entry is sized and filled like the base order (same size, market fill at the price that start condition fills base orders at, same slippage and fee) and grows the position like a DCA-order fill: average, balances and usage are recalculated, the take profit is rebuilt for the whole position (multi-TP re-split, same fee adjustment) and a trailing take profit's best price is reset.
   - Entry gates: one entry per bar per pair (none on the bar the position opened), `maxPositionEntries`, the static price filter (unchanged), the dynamic price filter measured from the **last entry's** fill price, cooldown after deal start counted from the last entry, cooldown after deal stop, and the host's `approveNewDeal` (the context carries `positionEntry: true` and `dealId`; a size multiplier is not applied to entries).
-  - `maxNumberOfOpenDeals` counts positions (pairs); `maxDealsPerPair` is ignored. Safety orders are off (`useDca` is treated as false).
+  - `maxNumberOfOpenDeals` counts positions (pairs); `maxDealsPerPair` is ignored. DCA orders are off (`useDca` is treated as false).
   - On ASAP the entry is evaluated at the bar's close **after** the bar was checked against the open position, so a take profit rebuilt from a close-price fill is never tested against that bar's earlier high or low.
   - A position is one deal in every per-deal statistic. Its peak usage grows with its entries; the modelled bot budget provisions `maxPositionEntries` entries per position.
   - Deals carry `positionEntries`, entry orders carry `positionEntry: true`. Combo and hedge bots ignore the setting.
@@ -512,7 +512,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
-- **Size multiplier on an approved entry.** `approveNewDeal` may answer `{approve, sizeMultiplier}` (a boolean still works). The multiplier (0.1–3) scales the new deal's base order and every safety order, on top of compound / risk-reduction sizes, for base, quote and USD size types on DCA and Combo; % of balance sizes and risk/reward sizing keep the configured size. The deal records `sizeMultiplier`.
+- **Size multiplier on an approved entry.** `approveNewDeal` may answer `{approve, sizeMultiplier}` (a boolean still works). The multiplier (0.1–3) scales the new deal's base order and every DCA order, on top of compound / risk-reduction sizes, for base, quote and USD size types on DCA and Combo; % of balance sizes and risk/reward sizing keep the configured size. The deal records `sizeMultiplier`.
 - **`hostRequestEntry(symbol, time)`.** A host may attempt an entry on a pair at a later bar; every engine gate (max deals, cooldowns, range …) and the entry hook run as for the bot's own start condition.
 
 ### Fixed
@@ -536,7 +536,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **An ATR/ADR stop loss no longer stops a DCA backtest from opening deals.** When the bot did not start on indicators and its only indicator need was an ATR/ADR stop loss (`dealCloseConditionSL: 'dynamicAr'` with `useSl`), the engine decided whether to evaluate indicators by checking the take-profit condition instead of the stop-loss one. No indicator was evaluated, the ATR/ADR level the deal needs was never available, and every deal was refused, so the backtest reported 0 deals. The stop-loss condition is now checked, and the stop is placed from the ATR/ADR value. Bots that use ATR/ADR for take profit or for safety orders were not affected.
+- **An ATR/ADR stop loss no longer stops a DCA backtest from opening deals.** When the bot did not start on indicators and its only indicator need was an ATR/ADR stop loss (`dealCloseConditionSL: 'dynamicAr'` with `useSl`), the engine decided whether to evaluate indicators by checking the take-profit condition instead of the stop-loss one. No indicator was evaluated, the ATR/ADR level the deal needs was never available, and every deal was refused, so the backtest reported 0 deals. The stop-loss condition is now checked, and the stop is placed from the ATR/ADR value. Bots that use ATR/ADR for take profit or for DCA orders were not affected.
 
 ## [1.7.0] - 2026-09-25
 
@@ -548,13 +548,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- **Combo safety-order prices no longer accumulate rounding error across levels.** The combo ladder measured each level from the previous level's rounded price, so on a coarse tick a 30 × 1% ladder ended 24–36% from the start instead of 30%. Each level is now computed from the unrounded distance to the start and rounded once, matching the live combo engine. Mini-grid widths are unchanged.
+- **Combo DCA-order prices no longer accumulate rounding error across levels.** The combo ladder measured each level from the previous level's rounded price, so on a coarse tick a 30 × 1% ladder ended 24–36% from the start instead of 30%. Each level is now computed from the unrounded distance to the start and rounded once, matching the live combo engine. Mini-grid widths are unchanged.
 
 ## [1.6.13] - 2026-09-24
 
 ### Fixed
 
-- **DCA safety-order prices no longer accumulate rounding error across levels.** A percentage ladder rounded each level to the price tick and measured the next level from the rounded price, so on a coarse tick (0.001 at a price near 0.25) a 30 × 1% ladder ended 24–36% below the start instead of 30%. Each level is now computed from the unrounded distance to the start and rounded once, matching the live bot engine. Indicator, custom-step and ATR/ADR ladders are unchanged.
+- **DCA-order prices no longer accumulate rounding error across levels.** A percentage ladder rounded each level to the price tick and measured the next level from the rounded price, so on a coarse tick (0.001 at a price near 0.25) a 30 × 1% ladder ended 24–36% below the start instead of 30%. Each level is now computed from the unrounded distance to the start and rounded once, matching the live bot engine. Indicator, custom-step and ATR/ADR ladders are unchanged.
 
 ## [1.6.12] - 2026-09-22
 
@@ -628,7 +628,7 @@ returns the same deals the identical rules give with ids.
   needed no rounding and the ceil at the step's precision turned that
   fractional hair into a full extra lot — a 10 000 USDT order at 68 571.5 on a
   0.001 lot step was sized 0.146 instead of the 0.145 the budget allows. This
-  covers the DCA base order and safety orders, the combo base order and grid
+  covers the DCA base order and DCA orders, the combo base order and grid
   orders. The live bot engine has always rounded this correctly, so a backtest
   could show a larger position than the same bot would actually open. A
   genuinely off-grid quantity still rounds up to the next step as before.

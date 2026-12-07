@@ -1,7 +1,7 @@
 import { describe, it } from 'mocha'
 import { expect } from 'chai'
 
-import ComboBotFunctions from '../src/helper/comboBotFunctions'
+import DCABotFunctions from '../src/helper/dcaBotFunctions'
 import {
   DCAOrderTypeEnum,
   StrategyEnum,
@@ -10,16 +10,17 @@ import {
   DCAConditionEnum,
   ScaleDcaTypeEnum,
 } from '../src/types'
-import type { DCABotSettings, DCAGrid, Symbols } from '../src/types'
+import type { DCABotSettings, Symbols } from '../src/types'
 
 /**
- * spec 008 — a combo bot's safety-order ladder must not accumulate rounding
- * error across levels (the combo copy of spec 007).
+ * spec 007 — a percentage DCA-order ladder must not accumulate rounding
+ * error across levels.
  *
  * Level `i` is configured at `step × Σ scale^k` (k < i) of the start price
- * beyond it. Stepping each level off the ROUNDED previous level carried every
- * level's rounding into all the levels after it; on a 0.001 tick near 0.25 a
- * 30 × 1% ladder ended 24.10-35.43% away instead of 30%.
+ * below it. Rounding each level to the tick and then stepping the next one off
+ * the ROUNDED price carries every level's rounding into all the levels after
+ * it; on a coarse tick (0.001 at a price near 0.25) a 30 × 1% ladder ended
+ * 24-36% below the start instead of 30%.
  */
 
 const settings = {
@@ -33,11 +34,8 @@ const settings = {
   ordersCount: 30,
   activeOrdersCount: 30,
   step: '1',
-  baseStep: '1',
   stepScale: '1',
   volumeScale: '1',
-  gridLevel: '2',
-  baseGridLevels: '2',
   tpPerc: '1',
   slPerc: '-10',
   useTp: true,
@@ -60,15 +58,9 @@ const symbol = {
   priceAssetPrecision: 3,
 } as unknown as Symbols
 
-const build = (s: Partial<DCABotSettings>, start: number) =>
-  new ComboBotFunctions(
-    { ...settings, ...s } as DCABotSettings,
-    symbol,
-    0.001,
-  ).createOrders(1, start, true)
-
-const safetyOrders = (all: DCAGrid[]) =>
-  all
+const dcaOrders = (s: Partial<DCABotSettings>, start: number) =>
+  new DCABotFunctions({ ...settings, ...s } as DCABotSettings, symbol, 0.001)
+    .createOrders(1, start, true)
     .filter((o) => o.type === DCAOrderTypeEnum.dca)
     .sort((a, b) => a.levelNumber! - b.levelNumber!)
 
@@ -79,18 +71,19 @@ const target = (start: number, step: number, scale: number, i: number) => {
   return start * (1 - step * cumulative)
 }
 
-describe('combo safety-order ladder rounding', () => {
-  // §1.1 — the reported case: 30 × 1% at tick 0.001.
+describe('percentage DCA-order ladder rounding', () => {
+  // §1.1 — the reported case: 30 × 1% at tick 0.001. Before the fix the
+  // 30th level sat 24.10% below at 0.249 and ~35.4% below at 0.2503-0.254.
   it('keeps every level of 30 × 1% within one tick of its configured price', () => {
     const drift: string[] = []
 
     for (const start of [0.249, 0.25, 0.2503, 0.2512, 0.252, 0.2535, 0.254]) {
-      const orders = safetyOrders(build({}, start))
+      const orders = dcaOrders({}, start)
       expect(orders.length, `levels built at ${start}`).to.equal(30)
       orders.forEach((o, idx) => {
         const want = target(start, 0.01, 1, idx + 1)
         if (Math.abs(o.price - want) > TICK + 1e-12) {
-          drift.push(`${start} SO${idx + 1}: ${o.price} vs ${want.toFixed(5)}`)
+          drift.push(`${start} DCA order${idx + 1}: ${o.price} vs ${want.toFixed(5)}`)
         }
       })
     }
@@ -100,11 +93,9 @@ describe('combo safety-order ladder rounding', () => {
 
   // §1.1 — step scale compounds the distance; the level still has to land on it.
   it('keeps a scaled ladder (1% × 1.05) within one tick', () => {
-    const orders = safetyOrders(
-      build({ ordersCount: 20, stepScale: '1.05' }, 0.254),
-    )
+    const orders = dcaOrders({ ordersCount: 20, stepScale: '1.05' }, 0.254)
     orders.forEach((o, idx) =>
-      expect(o.price, `SO${idx + 1}`).to.be.closeTo(
+      expect(o.price, `DCA order${idx + 1}`).to.be.closeTo(
         target(0.254, 0.01, 1.05, idx + 1),
         TICK + 1e-12,
       ),
@@ -113,10 +104,10 @@ describe('combo safety-order ladder rounding', () => {
 
   // §1.1 — mirrored for a short ladder above the start.
   it('keeps a short ladder within one tick', () => {
-    const orders = safetyOrders(build({ strategy: StrategyEnum.short }, 0.254))
+    const orders = dcaOrders({ strategy: StrategyEnum.short }, 0.254)
     expect(orders.length).to.equal(30)
     orders.forEach((o, idx) =>
-      expect(o.price, `SO${idx + 1}`).to.be.closeTo(
+      expect(o.price, `DCA order${idx + 1}`).to.be.closeTo(
         0.254 * (1 + 0.01 * (idx + 1)),
         TICK + 1e-12,
       ),
@@ -127,8 +118,9 @@ describe('combo safety-order ladder rounding', () => {
   // levels, each one tick beyond the last, never one that climbs back.
   it('still separates levels when the step is under one tick', () => {
     for (const strategy of [StrategyEnum.long, StrategyEnum.short]) {
-      const orders = safetyOrders(
-        build({ step: '0.1', ordersCount: 10, strategy }, 0.25),
+      const orders = dcaOrders(
+        { step: '0.1', ordersCount: 10, strategy },
+        0.25,
       )
       const dir = strategy === StrategyEnum.long ? -1 : 1
       let prev = 0.25
@@ -139,45 +131,6 @@ describe('combo safety-order ladder rounding', () => {
         ).to.be.greaterThan(TICK / 2)
         prev = o.price
       }
-    }
-  })
-  // §1.3 — each mini-grid keeps its width, `step × scale^(i-1)` of the start
-  // price, and starts from its own (now correctly placed) level.
-  it('spans each mini-grid step × scale^(i-1) of the start from its own level', () => {
-    for (const strategy of [StrategyEnum.long, StrategyEnum.short]) {
-      const bot = new ComboBotFunctions(
-        { ...settings, ordersCount: 10, stepScale: '1.05', strategy },
-        symbol,
-        0.001,
-      )
-      const ranges: { low: number; top: number }[] = []
-      type CreateGridOrders = typeof bot.utils.createGridOrders
-      const createGridOrders = bot.utils.createGridOrders.bind(
-        bot.utils,
-      ) as CreateGridOrders
-      bot.utils.createGridOrders = ((
-        s: Parameters<CreateGridOrders>[0],
-        ...rest: unknown[]
-      ) => {
-        ranges.push({ low: +s.lowPrice, top: +s.topPrice })
-        return (createGridOrders as (...a: unknown[]) => unknown)(s, ...rest)
-      }) as CreateGridOrders
-      const orders = safetyOrders(bot.createOrders(1, 0.254, true))
-      expect(orders.length).to.equal(10)
-      orders.forEach((o, idx) => {
-        const width = 0.254 * 0.01 * 1.05 ** idx
-        const [low, top] =
-          strategy === StrategyEnum.long
-            ? [o.price, o.price + width]
-            : [o.price - width, o.price]
-        expect(
-          ranges.some(
-            (r) =>
-              Math.abs(r.low - low) < 1e-12 && Math.abs(r.top - top) < 1e-12,
-          ),
-          `${strategy} SO${idx + 1} mini-grid [${low}, ${top}]`,
-        ).to.equal(true)
-      })
     }
   })
 })

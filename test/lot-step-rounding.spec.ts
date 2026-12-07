@@ -91,10 +91,10 @@ describe('lot-step rounding of an order quantity', () => {
     expect(baseOrder?.qty).to.be.closeTo(0.145, 1e-9)
   })
 
-  // §1.1 at the safety-order site (`dcaBotFunctions.ts:716`). At a base price
-  // of 69685.1 the safety orders are sized 0.144 — already 144 whole steps —
+  // §1.1 at the DCA-order site (`dcaBotFunctions.ts:716`). At a base price
+  // of 69685.1 the DCA orders are sized 0.144 — already 144 whole steps —
   // and the round-up pushed every one of them to 0.145.
-  it('leaves an already-aligned safety order quantity alone', () => {
+  it('leaves an already-aligned DCA order quantity alone', () => {
     const fn = new DCABotFunctions(
       {
         ...settings,
@@ -106,13 +106,13 @@ describe('lot-step rounding of an order quantity', () => {
       symbolWithStep(STEP),
       0.0005,
     )
-    const safetyOrders = fn
+    const dcaOrders = fn
       .createOrders(1, 69685.1)
       .filter((o) => o.type === DCAOrderTypeEnum.dca)
 
-    expect(safetyOrders.length, 'safety orders built').to.be.greaterThan(0)
-    for (const order of safetyOrders) {
-      expect(order.qty, `safety order at ${order.price}`).to.be.closeTo(
+    expect(dcaOrders.length, 'DCA orders built').to.be.greaterThan(0)
+    for (const order of dcaOrders) {
+      expect(order.qty, `DCA order at ${order.price}`).to.be.closeTo(
         0.144,
         1e-9,
       )

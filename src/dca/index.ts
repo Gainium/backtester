@@ -62,7 +62,7 @@ class DCABacktesting extends Backtesting {
     enforceBalances,
     ...rest
   }: DCABacktestingInput) {
-    // 1.12.0 — a single-position bot runs without safety orders (spec 139
+    // 1.12.0 — a single-position bot runs without DCA orders (spec 139
     // §2.3.1); every other bot gets its settings object back untouched
     const settings = withSinglePositionSettings(
       withIndicatorIds(inputSettings),

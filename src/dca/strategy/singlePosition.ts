@@ -18,7 +18,7 @@ export const singlePositionActive = (
   !!settings.singlePosition && !combo && settings.type !== DCATypeEnum.terminal
 
 /**
- * Spec 139 §2.3.1: a single-position bot runs without safety orders — the
+ * Spec 139 §2.3.1: a single-position bot runs without DCA orders — the
  * engine creates every position with `useDca: false`. The bot's DCA settings
  * are kept otherwise (the engine keeps them too). Returns the input object
  * untouched when the setting is not in force.

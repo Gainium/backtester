@@ -73,7 +73,7 @@ const results = await hedgeBacktester.test({
 
 ### DCA (Dollar Cost Averaging)
 - Time-based or indicator-based entry conditions
-- Multiple safety order levels
+- Multiple DCA order levels
 - Dynamic position sizing
 - Take profit and stop loss management
 
