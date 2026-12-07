@@ -582,6 +582,42 @@ class HedgeBacktesting extends Backtesting {
 
     const closedDeals =
       longResult.numerical.closed + shortResult.numerical.closed
+    const profitDeals =
+      longResult.numerical.profit + shortResult.numerical.profit
+    const lossDeals = longResult.numerical.loss + shortResult.numerical.loss
+    const lf = longResult.financial
+    const sf = shortResult.financial
+    const netTotal = lf.netProfitTotal + sf.netProfitTotal
+    const netTotalUsd = lf.netProfitTotalUsd + sf.netProfitTotalUsd
+    const grossProfit = lf.grossProfit + sf.grossProfit
+    const grossProfitUsd = lf.grossProfitUsd + sf.grossProfitUsd
+    const grossLoss = lf.grossLoss + sf.grossLoss
+    const grossLossUsd = lf.grossLossUsd + sf.grossLossUsd
+    // Per-deal averages over the combined deal count, on the same bases a
+    // single leg uses (count; USD ÷ count ÷ usage for the %).
+    const avg = (total: number, count: number) =>
+      count > 0 ? total / count : 0
+    const avgPerc = (totalUsd: number, count: number) =>
+      count > 0 && maxTheoreticalUsageWithRate > 0
+        ? this.math.round(
+            (totalUsd / count / maxTheoreticalUsageWithRate) * 100,
+            2,
+          )
+        : 0
+    const ld = longResult.duration
+    const sd = shortResult.duration
+    // Count-weighted mean of the legs' average durations.
+    const weighted = (
+      a: number | undefined,
+      wa: number,
+      b: number | undefined,
+      wb: number,
+    ) =>
+      wa + wb > 0 ? Math.round(((a ?? 0) * wa + (b ?? 0) * wb) / (wa + wb)) : 0
+    const equityDrawdownUsd = this.combinedEquityDrawdown(
+      longResult.portfolio,
+      shortResult.portfolio,
+    )
 
     const confidenceGrade: {
       level: string
@@ -649,23 +685,23 @@ class HedgeBacktesting extends Backtesting {
               maxTheoreticalUsageWithRate) *
               100,
           ),
-          avgGrossProfit: 0,
-          avgGrossProfitUsd: 0,
-          avgGrossProfitPerc: 0,
-          avgGrossLoss: 0,
-          avgGrossLossUsd: 0,
-          avgGrossLossPerc: 0,
-          avgNetProfit: 0,
-          avgNetProfitUsd: 0,
-          avgNetProfitPerc: 0,
+          avgGrossProfit: avg(grossProfit, profitDeals),
+          avgGrossProfitUsd: this.math.round(avg(grossProfitUsd, profitDeals)),
+          avgGrossProfitPerc: avgPerc(grossProfitUsd, profitDeals),
+          avgGrossLoss: avg(grossLoss, lossDeals),
+          avgGrossLossUsd: this.math.round(avg(grossLossUsd, lossDeals)),
+          avgGrossLossPerc: avgPerc(grossLossUsd, lossDeals),
+          avgNetProfit: avg(netTotal, closedDeals),
+          avgNetProfitUsd: this.math.round(avg(netTotalUsd, closedDeals)),
+          avgNetProfitPerc: avgPerc(netTotalUsd, closedDeals),
+          // Both legs trade at once: the bot's daily result is their sum,
+          // like netProfitTotal and avgNetDailyPerc below.
           avgNetDaily:
-            (longResult.financial.avgNetDaily +
-              shortResult.financial.avgNetDaily) /
-            2,
+            longResult.financial.avgNetDaily +
+            shortResult.financial.avgNetDaily,
           avgNetDailyUsd: this.math.round(
-            (longResult.financial.avgNetDailyUsd +
-              shortResult.financial.avgNetDailyUsd) /
-              2,
+            longResult.financial.avgNetDailyUsd +
+              shortResult.financial.avgNetDailyUsd,
           ),
           avgNetDailyPerc: this.math.round(
             ((longResult.financial.avgNetDailyUsd +
@@ -738,8 +774,41 @@ class HedgeBacktesting extends Backtesting {
           initialBalanceUsd:
             longResult.financial.initialBalanceUsd +
             shortResult.financial.initialBalanceUsd,
+          ...(equityDrawdownUsd !== undefined
+            ? {
+                maxDrawDownEquityUsd: -this.math.round(equityDrawdownUsd, 2),
+                maxDrawDownEquityPerc: this.math.round(
+                  maxTheoreticalUsageWithRate > 0
+                    ? (equityDrawdownUsd / maxTheoreticalUsageWithRate) * 100
+                    : 0,
+                  2,
+                  false,
+                  true,
+                ),
+              }
+            : {}),
         },
         duration: {
+          avgWinningTrade: weighted(
+            ld.avgWinningTrade,
+            longResult.numerical.profit,
+            sd.avgWinningTrade,
+            shortResult.numerical.profit,
+          ),
+          maxWinningTrade: Math.max(
+            ld.maxWinningTrade ?? 0,
+            sd.maxWinningTrade ?? 0,
+          ),
+          avgLosingTrade: weighted(
+            ld.avgLosingTrade,
+            longResult.numerical.loss,
+            sd.avgLosingTrade,
+            shortResult.numerical.loss,
+          ),
+          maxLosingTrade: Math.max(
+            ld.maxLosingTrade ?? 0,
+            sd.maxLosingTrade ?? 0,
+          ),
           avgDealDuration:
             (longResult.duration.avgDealDuration +
               shortResult.duration.avgDealDuration) /
@@ -855,6 +924,53 @@ class HedgeBacktesting extends Backtesting {
     }
 
     return result
+  }
+
+  /** Largest peak-to-trough drop (USD, ≥ 0) of an equity curve. */
+  private curveDrawdown(curve: { x: number; y: number }[]) {
+    let peak = -Infinity
+    let dd = 0
+    for (const { y } of curve) {
+      if (y > peak) {
+        peak = y
+      } else if (peak - y > dd) {
+        dd = peak - y
+      }
+    }
+    return dd
+  }
+
+  /**
+   * Drawdown of the combined equity: both legs' curves summed at every time
+   * either leg has a point, a leg without one carrying its last value
+   * (its first value before it has any). Undefined when neither has a curve.
+   */
+  private combinedEquityDrawdown(
+    long?: { x: number; y: number }[],
+    short?: { x: number; y: number }[],
+  ) {
+    const a = long ?? []
+    const b = short ?? []
+    if (!a.length && !b.length) {
+      return undefined
+    }
+    const times = [...new Set([...a, ...b].map((p) => p.x))].sort(
+      (p, q) => p - q,
+    )
+    let i = 0
+    let j = 0
+    let ya = a[0]?.y ?? 0
+    let yb = b[0]?.y ?? 0
+    const curve = times.map((x) => {
+      while (i < a.length && a[i].x <= x) {
+        ya = a[i++].y
+      }
+      while (j < b.length && b[j].x <= x) {
+        yb = b[j++].y
+      }
+      return { x, y: ya + yb }
+    })
+    return this.curveDrawdown(curve)
   }
 
   private calculateCombinedPercentage(
