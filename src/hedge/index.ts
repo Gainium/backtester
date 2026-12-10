@@ -35,6 +35,26 @@ const withoutSinglePosition = (
     ? { ...input, settings: { ...input.settings, singlePosition: false } }
     : input
 
+/**
+ * Spec 408 §11 — trailing base / DCA orders are not offered on hedge bots; a
+ * leg runs with them off, as in the bot engine.
+ */
+const withoutTrailing = (input: DCABacktestingInput): DCABacktestingInput =>
+  input.settings?.entryExecution?.trail || input.settings?.dcaExecution?.trail
+    ? {
+        ...input,
+        settings: {
+          ...input.settings,
+          entryExecution: input.settings.entryExecution
+            ? { ...input.settings.entryExecution, trail: false }
+            : input.settings.entryExecution,
+          dcaExecution: input.settings.dcaExecution
+            ? { ...input.settings.dcaExecution, trail: false }
+            : input.settings.dcaExecution,
+        },
+      }
+    : input
+
 class HedgeBacktesting extends Backtesting {
   private longBacktester: DCABacktesting
   private shortBacktester: DCABacktesting
@@ -59,13 +79,13 @@ class HedgeBacktesting extends Backtesting {
     this.sharedSettings = sharedSettings
     this.setLongContext()
     this.longBacktester = new DCABacktesting(
-      withoutSinglePosition(longSettings),
+      withoutTrailing(withoutSinglePosition(longSettings)),
     )
 
     // Create short strategy backtest instance
     this.setShortContext()
     this.shortBacktester = new DCABacktesting(
-      withoutSinglePosition(shortSettings),
+      withoutTrailing(withoutSinglePosition(shortSettings)),
     )
   }
 

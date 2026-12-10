@@ -1138,6 +1138,42 @@ export enum RRSlTypeEnum {
   indicator = 'indicator',
 }
 
+/**
+ * How an order is executed (main-app spec 242), as main-app's `OrderExecution`
+ * in `core/types.ts`. The backtester reads only the spec 408 trailing fields;
+ * execution modes themselves are not simulated (spec 242 §7.2: limit, chase
+ * and split fill at the trigger price).
+ */
+export type OrderExecutionMode = 'market' | 'limit' | 'chase' | 'split'
+
+/** Spec 408 — what a trailing base order does when its time runs out. */
+export type TrailOnExpire = 'cancel' | 'market'
+
+export interface OrderExecution {
+  mode: OrderExecutionMode
+  repriceSec?: number
+  maxChasePerc?: number
+  timeoutSec?: number
+  slices?: number
+  pace?: 'iceberg' | 'twap'
+  sliceIntervalSec?: number
+  sliceMode?: 'market' | 'chase' | 'limit'
+  floorPerc?: number
+  onFloor?: 'pause' | 'market'
+  /**
+   * Spec 408 — trailing. From its start point the bot tracks the best price
+   * and sends the order once price turns back by `trailPerc`. Absent / false
+   * = off (results exactly as before).
+   */
+  trail?: boolean
+  /** trailing distance %, 0.1–10. Absent = 1. */
+  trailPerc?: number
+  /** base order only (here): minutes before giving up. 0 / absent = no limit. */
+  trailExpireMin?: number
+  /** absent = cancel */
+  trailOnExpire?: TrailOnExpire
+}
+
 export interface DCABotSettings extends BaseSettings {
   minimumDeviation?: string
   dcaCondition?: DCAConditionEnum
@@ -1307,6 +1343,16 @@ export interface DCABotSettings extends BaseSettings {
    * orders are off while it is on.
    */
   singlePosition?: boolean
+  /**
+   * Spec 408 — base order execution. Only `trail*` is simulated: with
+   * `trail` on a due deal waits for price to turn before it starts.
+   */
+  entryExecution?: OrderExecution | null
+  /**
+   * Spec 408 — DCA order execution. Only `trail*` is simulated: with `trail`
+   * on, reached DCA levels wait and fill together when price turns.
+   */
+  dcaExecution?: OrderExecution | null
   /**
    * 1.12.0 — most entries a position holds, counting the base order. Missing,
    * `''` or `'0'` = no limit. Read only with `singlePosition`.
@@ -1731,6 +1777,28 @@ export type Deal = {
   lastEntryPrice?: number
   /** 1.12.0 — bar time of the position's last entry */
   lastEntryTime?: number
+  /**
+   * Spec 408 §4.2 — DCA levels reached and waiting for price to turn
+   * (`dcaExecution.trail`). Absent when nothing waits; never on a closed deal.
+   */
+  dcaTrail?: DcaTrail
+  /**
+   * Spec 408 §6.3 — a combo deal's armed trailing take profit, in net profit
+   * % (`peak`, fire level `fireAt` = peak − trailingTpPerc points). A field
+   * of its own, so `trailingLevel` keeps meaning a price.
+   */
+  comboTrail?: { peak: number; fireAt: number }
+}
+
+/** Spec 408 §4.2 — a deal's trailing DCA wait (main-app `DcaTrail` + the orders). */
+export type DcaTrail = {
+  startedAt: number
+  best: number
+  trigger: number
+  /** DCA level numbers waiting, ascending */
+  levels: number[]
+  /** the planned DCA orders of those levels, filled together on fire */
+  orders: FullGrid[]
 }
 
 export type PreparedGrid = {

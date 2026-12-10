@@ -2,6 +2,18 @@ import { startDcaLevelAnchors } from './ti/levels'
 import { groupStandsAlone } from './ti/groupLogic'
 import { v4 } from 'uuid'
 import { StrategyContextManager } from './context'
+import type { TrailEntry } from './context'
+import {
+  candlePath,
+  entryTrailSide,
+  isTrailOn,
+  startTrail,
+  stepProfitTrail,
+  stepTrail,
+  trailExpireMsOf,
+  trailOnExpireOf,
+  trailPercOf,
+} from '../../helper/trailing'
 import { checkNumber } from '../../helper/utils'
 import * as calendar from '../../helper/calendar'
 import {
@@ -653,6 +665,10 @@ export abstract class Strategy implements StrategyInterface {
   }
   static set indicators(value: Indicator[]) {
     StrategyContextManager.getActiveContext().indicators = value
+  }
+
+  static get trailEntries(): Map<string, TrailEntry> {
+    return StrategyContextManager.getActiveContext().trailEntries
   }
 
   static get next(): Map<string, number> {
@@ -1921,6 +1937,26 @@ export abstract class Strategy implements StrategyInterface {
   }
 
   /** 1.12.0 — single position per pair is in force (DCA only, not combo). */
+  /**
+   * Spec 408 §4.1 — the base order trails (`entryExecution.trail`). Not on
+   * combo bots (§2.4).
+   */
+  get entryTrailOn(): boolean {
+    return !Strategy.combo && isTrailOn(this.settings.entryExecution)
+  }
+
+  /**
+   * Spec 408 §4.2 — DCA orders trail (`dcaExecution.trail`). Not on combo
+   * bots (§2.4).
+   */
+  get dcaTrailOn(): boolean {
+    return (
+      !Strategy.combo &&
+      !!this.settings.useDca &&
+      isTrailOn(this.settings.dcaExecution)
+    )
+  }
+
   get singlePosition(): boolean {
     return singlePositionActive(this.settings, Strategy.combo)
   }
@@ -2695,6 +2731,16 @@ export abstract class Strategy implements StrategyInterface {
     cbIfNotOpened?: () => void,
   ) {
     this.backfillUsdRates(s, price)
+    if (
+      !onlyReturn &&
+      !this.firingTrailEntry &&
+      this.entryTrailOn &&
+      Strategy.trailEntries.has(s)
+    ) {
+      // spec 408 §4.1: a further start signal for a pair whose base order
+      // trails is ignored
+      return cbIfNotOpened && cbIfNotOpened()
+    }
     if (!onlyReturn) {
       this.checkStartStopPrice(price, high, low)
     }
@@ -2759,6 +2805,13 @@ export abstract class Strategy implements StrategyInterface {
     if (!symbol || !botFunctions) {
       return cbIfNotOpened && cbIfNotOpened()
     }
+    if (!onlyReturn && !this.firingTrailEntry && this.entryTrailOn) {
+      // spec 408 §4.1: the deal is due — the base order trails instead of
+      // being sent. Every gate runs again when it fires (fireTrailEntry),
+      // the host's approval only then.
+      this.holdTrailEntry(s, price, startTime)
+      return
+    }
     const approveNewDeal = Strategy.hooks?.approveNewDeal
     let sizeMultiplier = 1
     let sizeScope: 'base' | 'whole' = 'whole'
@@ -2783,7 +2836,15 @@ export abstract class Strategy implements StrategyInterface {
       ? price * (1 + ((this.long ? 1 : -1) * this.slippage) / 100)
       : price
     orderPrice = this.math.round(
-      orderPrice > high ? high : orderPrice < low ? low : orderPrice,
+      // spec 408 §3.3 / §8.2: a trailing base order fills at the trigger
+      // price (+ slippage), even where the bar jumped past it
+      this.firingTrailEntry
+        ? orderPrice
+        : orderPrice > high
+          ? high
+          : orderPrice < low
+            ? low
+            : orderPrice,
       symbol.priceAssetPrecision,
     )
     let initialOrders = botFunctions
@@ -4405,8 +4466,12 @@ export abstract class Strategy implements StrategyInterface {
   }
 
   addDCAOrder(index: number, price: number, time: number, symbol: string) {
-    for (const d of Strategy.getDeals('open', symbol).filter(
-      (dd) => dd.lastFilled + 1 === index + 1,
+    const dcaTrail = this.dcaTrailOn
+    for (const d of Strategy.getDeals('open', symbol).filter((dd) =>
+      dcaTrail
+        ? // spec 408 §4.2: the next level after the ones already waiting
+          dd.lastFilled + (dd.dcaTrail?.orders.length ?? 0) === index
+        : dd.lastFilled + 1 === index + 1,
     )) {
       if (this.settings.dcaCondition === DCAConditionEnum.indicators) {
         const ind = startDcaLevelAnchors(this.settings.indicators)[index]
@@ -4431,7 +4496,15 @@ export abstract class Strategy implements StrategyInterface {
                 true,
               )
               const dcaOrder = orders.find((o) => o.levelNumber === index + 1)
-              if (dcaOrder) {
+              if (dcaOrder && dcaTrail) {
+                // spec 408 §3.2: the DCA signal starts (or joins) the trail
+                // at the signal price; nothing fills until price turns
+                this.joinDcaTrail(
+                  d,
+                  [{ ...dcaOrder, startTime: time, price }],
+                  time,
+                )
+              } else if (dcaOrder) {
                 d.activeOrders.push({ ...dcaOrder, startTime: time, price })
                 this.processDCAOrders(d, {
                   open: price,
@@ -4447,6 +4520,202 @@ export abstract class Strategy implements StrategyInterface {
         }
       }
     }
+  }
+
+  // ─── spec 408 — trailing base order and DCA orders ────────────────────────
+
+  /** Set while a trailing base order fires, so openDeal sends it. */
+  private firingTrailEntry = false
+
+  /** Spec 408 §4.1: a deal is due on `s`; its base order starts trailing. */
+  private holdTrailEntry(s: string, price: number, time: number) {
+    const e = this.settings.entryExecution
+    const state = startTrail({
+      side: entryTrailSide(this.long),
+      d: trailPercOf(e),
+      price,
+      now: time,
+    })
+    Strategy.trailEntries.set(s, {
+      ...state,
+      symbol: s,
+      expireMs: trailExpireMsOf(e),
+    })
+  }
+
+  /**
+   * Spec 408 §4.1 / §8.1 — moves the pair's trailing base order along one
+   * bar of the lowest interval, after the bar was processed. The bar is
+   * walked on its price path (candlePath). A trail that started at this
+   * bar's open (a start at the open, e.g. an indicator or timer start) walks
+   * this bar; one that started at its close (ASAP, a restart after a close)
+   * starts with the next bar. The expiry clock starts at the first bar the
+   * trail walks and is tested at each bar's open time, before its prices:
+   * `cancel` drops the entry (the bot looks for its next deal as usual),
+   * `market` starts the deal at that bar's open. A fire starts the deal at
+   * the trigger price (+ the slippage model) through openDeal, so every gate
+   * of a deal start (and the host's approval) runs then; a refused start
+   * drops the entry.
+   */
+  public advanceTrailEntries(b: FullBar): void {
+    const e = Strategy.trailEntries.get(b.symbol)
+    if (!e || this._stop || b.time < e.startedAt) {
+      return
+    }
+    if (
+      b.time === e.startedAt &&
+      !(e.startPrice === b.open && b.open !== b.close)
+    ) {
+      return
+    }
+    if (!this.entryTrailOn) {
+      Strategy.trailEntries.delete(b.symbol)
+      return
+    }
+    const exec = this.settings.entryExecution
+    const side = entryTrailSide(this.long)
+    const d = trailPercOf(exec)
+    let state: TrailEntry =
+      e.expireMs > 0 && e.expiresAt === 0
+        ? { ...e, expiresAt: b.time + e.expireMs }
+        : e
+    for (const price of candlePath(b)) {
+      const step = stepTrail(state, { side, d, price, now: b.time })
+      if (step.expired) {
+        Strategy.trailEntries.delete(b.symbol)
+        if (trailOnExpireOf(exec) === 'market') {
+          this.fireTrailEntry(b.open, b)
+        }
+        return
+      }
+      state = { ...state, best: step.state.best, trigger: step.state.trigger }
+      if (step.fired) {
+        Strategy.trailEntries.delete(b.symbol)
+        this.fireTrailEntry(state.trigger, b)
+        return
+      }
+    }
+    Strategy.trailEntries.set(b.symbol, state)
+  }
+
+  private fireTrailEntry(price: number, b: FullBar) {
+    this.firingTrailEntry = true
+    try {
+      this.openDeal(price, b.time, b.high, b.low, b.symbol)
+    } finally {
+      this.firingTrailEntry = false
+    }
+  }
+
+  /**
+   * Spec 408 §4.2 — trailing DCA orders, stepped on `points` (the next
+   * prices of the bar's path, in order). At each price the planned DCA
+   * orders it reached leave the ladder and join the deal's wait (the first
+   * one starts the trail at its level price); then the trail moves and is
+   * tested. On fire every waiting level fills (fireDcaTrail).
+   */
+  private async trailDca(d: Deal, points: number[], b: FullBar): Promise<Deal> {
+    if (d.status === 'closed') {
+      return d
+    }
+    const side = entryTrailSide(this.long)
+    const perc = trailPercOf(this.settings.dcaExecution)
+    for (const price of points) {
+      const reached = d.activeOrders.filter(
+        (o) =>
+          o.type === DCAOrderTypeEnum.dca &&
+          (this.long ? price <= o.price : price >= o.price),
+      )
+      if (reached.length) {
+        const ids = new Set(reached.map((o) => o.id))
+        d.activeOrders = d.activeOrders.filter((o) => !ids.has(o.id))
+        this.joinDcaTrail(d, reached, b.time)
+      }
+      const t = d.dcaTrail
+      if (!t) {
+        continue
+      }
+      const step = stepTrail(
+        {
+          startedAt: t.startedAt,
+          startPrice: t.best,
+          best: t.best,
+          trigger: t.trigger,
+          expiresAt: 0,
+        },
+        { side, d: perc, price, now: b.time },
+      )
+      d.dcaTrail = { ...t, best: step.state.best, trigger: step.state.trigger }
+      if (step.fired) {
+        d = await this.fireDcaTrail(d, b)
+      }
+    }
+    return d
+  }
+
+  /** Spec 408 §4.2 — `orders` join the deal's DCA wait (starting it if none). */
+  private joinDcaTrail(d: Deal, orders: FullGrid[], time: number) {
+    // level order: the level price reaches first comes first
+    const sorted = [...orders].sort((a, c) =>
+      this.long ? c.price - a.price : a.price - c.price,
+    )
+    let t = d.dcaTrail
+    if (!t) {
+      const state = startTrail({
+        side: entryTrailSide(this.long),
+        d: trailPercOf(this.settings.dcaExecution),
+        price: sorted[0].price,
+        now: time,
+      })
+      t = {
+        startedAt: state.startedAt,
+        best: state.best,
+        trigger: state.trigger,
+        levels: [],
+        orders: [],
+      }
+    }
+    const all = [...t.orders, ...sorted]
+    d.dcaTrail = {
+      ...t,
+      orders: all,
+      levels: all.map((o) => o.levelNumber ?? 0).sort((a, c) => a - c),
+    }
+  }
+
+  /**
+   * Spec 408 §4.2 / §8.2 — the wait fires: every waiting level's DCA order
+   * fills at the trigger price (+ the slippage model, as a market base
+   * order; chase fills there too, spec 242 §7.2) at its planned size, in
+   * level order, through the ordinary DCA fill path (budget check per
+   * level, take profit rebuilt, stop line moved).
+   */
+  private async fireDcaTrail(d: Deal, b: FullBar): Promise<Deal> {
+    const t = d.dcaTrail
+    if (!t) {
+      return d
+    }
+    delete d.dcaTrail
+    const symbol = this.symbols.get(d.symbol.pair)
+    let price = this.slippage
+      ? t.trigger * (1 + ((this.long ? 1 : -1) * this.slippage) / 100)
+      : t.trigger
+    // §3.3 / §8.2: the trigger price (+ slippage), even where the bar
+    // jumped past it — not clamped to the bar
+    if (symbol) {
+      price = this.math.round(price, symbol.priceAssetPrecision)
+    }
+    for (const o of t.orders) {
+      d.activeOrders.push({ ...o, price })
+    }
+    return this.processDCAOrders(d, {
+      open: price,
+      high: price,
+      low: price,
+      close: price,
+      time: b.time,
+      symbol: b.symbol,
+    })
   }
 
   private async processDCAOrders(d: Deal, b: FullBar) {
@@ -4849,9 +5118,24 @@ export abstract class Strategy implements StrategyInterface {
           (this.long && b.low <= d.trailingLevel) ||
           (!this.long && b.high >= d.trailingLevel)
         ) {
-          close = true
-          closePrice = d.trailingLevel
-          stopLoss = d.trailingMode === TrailingModeEnum.tsl
+          // main-app spec 049 (spec 408 §6.1): a trailing TAKE PROFIT never
+          // closes at or below break even — it is disarmed instead and
+          // re-arms once price is back at the take-profit price. The price
+          // tested is the level, where the close fills (spec 408 §3.3). A
+          // trailing stop loss closes wherever it is.
+          if (
+            d.trailingMode === TrailingModeEnum.ttp &&
+            !this.aboveBreakEven(d, d.trailingLevel)
+          ) {
+            d = this.disarmTrailing(d, b.time)
+          } else {
+            close = true
+            closePrice = d.trailingLevel
+            stopLoss = d.trailingMode === TrailingModeEnum.tsl
+            // spec 408 §3.3 / §8.2: fills at the level, not clamped to the
+            // bar where it jumped past it
+            lock = true
+          }
         }
       }
     } else if (
@@ -4908,42 +5192,10 @@ export abstract class Strategy implements StrategyInterface {
         const useSl =
           dealSettings.useSl &&
           dealSettings.dealCloseConditionSL === CloseConditionEnum.tp
-        const price = b.close
-        const qty = Math.max(
-          this.long
-            ? d.currentBalance.base
-            : d.initialBalance.base - d.currentBalance.base,
-          0,
+        const { qty, quote, commission, denominator, perc } = this.comboPnlAt(
+          d,
+          b.close,
         )
-        const quote = this.long
-          ? d.initialBalance.quote - d.currentBalance.quote
-          : d.currentBalance.quote
-        const quoteTp = qty * price
-        const base = quote / price
-        const commission = this.profitBase
-          ? qty * this.userFee
-          : qty * price * this.userFee
-        const total =
-          (this.profitBase ? qty - base : quoteTp - quote) *
-            (this.long ? 1 : -1) -
-          commission
-        const usageBase =
-          this.comboBasedOn === ComboTpBase.full
-            ? d.usage.max.base
-            : d.usage.current.base
-        const usageQuote =
-          this.comboBasedOn === ComboTpBase.full
-            ? d.usage.max.quote
-            : d.usage.current.quote
-        const denominator =
-          (this.futures
-            ? this.coinm
-              ? usageBase
-              : usageQuote
-            : this.long
-              ? usageQuote * (this.profitBase ? 1 / price : 1)
-              : usageBase * (this.profitBase ? 1 : price)) / this.leverage
-        const perc = total / denominator
         if (
           isFinite(Math.abs(perc)) &&
           !isNaN(perc) &&
@@ -4969,6 +5221,8 @@ export abstract class Strategy implements StrategyInterface {
           !isNaN(perc) &&
           !isNaN(this.math.round(perc * 100)) &&
           useTp &&
+          // spec 408 §6.3: a trailing take profit closes below, not here
+          !this.comboTrailingTpOn(d) &&
           tpPerc <= perc * 100
         ) {
           close = true
@@ -4983,6 +5237,44 @@ export abstract class Strategy implements StrategyInterface {
                 quote * (this.long ? 1 : -1)) /
               (qty * (this.long ? 1 : -1))
           closePrice = requiredPrice
+        }
+        if (
+          !close &&
+          useTp &&
+          this.comboTrailingTpOn(d) &&
+          isFinite(Math.abs(perc)) &&
+          !isNaN(perc) &&
+          !isNaN(this.math.round(perc * 100))
+        ) {
+          // spec 408 §6.3: the combo trailing take profit follows the deal's
+          // net profit %, the same figure (and the same evaluation point) the
+          // plain combo take profit closes on, so the two agree on when the
+          // target is first reached. The grid keeps trading while it trails;
+          // a fire closes at the price where profit is the fire level.
+          const step = stepProfitTrail(d.comboTrail ?? null, {
+            value: perc * 100,
+            tpPerc,
+            d: +(dealSettings.trailingTpPerc ?? '0'),
+          })
+          if (step.state) {
+            d.comboTrail = step.state
+          } else if (d.comboTrail) {
+            delete d.comboTrail
+          }
+          if (step.fired && step.state) {
+            close = true
+            stopLoss = false
+            const fireAt = step.state.fireAt
+            closePrice = this.profitBase
+              ? -(quote * (this.long ? 1 : -1)) /
+                (denominator * (fireAt / 100) +
+                  commission -
+                  qty * (this.long ? 1 : -1))
+              : (denominator * (fireAt / 100) +
+                  commission +
+                  quote * (this.long ? 1 : -1)) /
+                (qty * (this.long ? 1 : -1))
+          }
         }
 
         /* if (close) {
@@ -5309,6 +5601,10 @@ export abstract class Strategy implements StrategyInterface {
     let closePrice = b.close
     let profit: ReturnType<typeof this.getProfit> | undefined
     d.status = 'closed'
+    if (d.dcaTrail) {
+      // spec 408 §4.2: the deal closing drops a trailing DCA wait
+      delete d.dcaTrail
+    }
     d.closedTime = tpOrder?.filledTime ?? b.time
     d.ordersHistory = d.ordersHistory.map((o) =>
       o.filledTime ? { ...o } : { ...o, filledTime: b.time },
@@ -5528,6 +5824,10 @@ export abstract class Strategy implements StrategyInterface {
     if (!botFunctions) {
       return d
     }
+    if (Strategy.combo && this.comboTrailingTpOn(d)) {
+      // spec 408 §6.3: a combo trail follows net profit %, in getSLOrder
+      return d
+    }
     const trailing = this.dealTrailing(d, botFunctions)
     if (!(trailing.sl || trailing.tp)) {
       return d
@@ -5551,16 +5851,23 @@ export abstract class Strategy implements StrategyInterface {
       const unPnL = this.long
         ? (price - d.avgPrice) / d.avgPrice
         : (d.avgPrice - price) / d.avgPrice
-      if (trailingTpPerc && unPnL > +tpPerc / 100 + sellDisplacement) {
+      // arms at the engine's trailing take-profit price, average × (1 + take
+      // profit + the round-trip fee), reached or passed
+      if (trailingTpPerc && unPnL >= +tpPerc / 100 + sellDisplacement) {
         d.trailingMode = TrailingModeEnum.ttp
+        // spec 408 §3 / engine: the trail follows the extreme reached SINCE
+        // ARMING — an older extreme kept by a trailing stop loss must not
+        // pin the level
+        d.bestPrice = price
       }
     }
     if (!d.trailingMode) {
       d.bestPrice = 0
     }
-    const sl = (+slPerc / 100 + this.userFee * 2) * (this.long ? 1 : -1)
-    const tp =
-      (+(trailingTpPerc ?? '0') / 100 + this.userFee * 2) * (this.long ? 1 : -1)
+    // spec 408 §3: trigger = best × (1 ∓ d/100), as the engine computes it —
+    // no fee in the distance (the fee is in the arming price above)
+    const sl = (+slPerc / 100) * (this.long ? 1 : -1)
+    const tp = (+(trailingTpPerc ?? '0') / 100) * (this.long ? 1 : -1)
     const newTrailingLevel = d.bestPrice
       ? d.trailingMode === TrailingModeEnum.tsl && slPerc
         ? d.bestPrice * (1 + sl)
@@ -5575,6 +5882,83 @@ export abstract class Strategy implements StrategyInterface {
     }
 
     return d
+  }
+
+  /** A combo deal's P&L if it closed at `price` (the combo TP / SL formula). */
+  private comboPnlAt(d: Deal, price: number) {
+    const qty = Math.max(
+      this.long
+        ? d.currentBalance.base
+        : d.initialBalance.base - d.currentBalance.base,
+      0,
+    )
+    const quote = this.long
+      ? d.initialBalance.quote - d.currentBalance.quote
+      : d.currentBalance.quote
+    const quoteTp = qty * price
+    const base = quote / price
+    const commission = this.profitBase
+      ? qty * this.userFee
+      : qty * price * this.userFee
+    const total =
+      (this.profitBase ? qty - base : quoteTp - quote) * (this.long ? 1 : -1) -
+      commission
+    const usageBase =
+      this.comboBasedOn === ComboTpBase.full
+        ? d.usage.max.base
+        : d.usage.current.base
+    const usageQuote =
+      this.comboBasedOn === ComboTpBase.full
+        ? d.usage.max.quote
+        : d.usage.current.quote
+    const denominator =
+      (this.futures
+        ? this.coinm
+          ? usageBase
+          : usageQuote
+        : this.long
+          ? usageQuote * (this.profitBase ? 1 / price : 1)
+          : usageBase * (this.profitBase ? 1 : price)) / this.leverage
+    const perc = total / denominator
+    return { qty, quote, commission, denominator, perc }
+  }
+
+  /**
+   * Spec 408 §6.3 — combo bots trail their take profit: single target,
+   * Percentage (`dealCloseCondition = tp`). Combo stop loss never trails.
+   */
+  private comboTrailingTpOn(d: Deal): boolean {
+    const s = this.dealSettings(d)
+    return !!(
+      Strategy.combo &&
+      s.useTp &&
+      this.settings.dealCloseCondition === CloseConditionEnum.tp &&
+      s.trailingTp &&
+      checkNumber(s.trailingTpPerc) &&
+      checkNumber(s.tpPerc) &&
+      !s.useMultiTp
+    )
+  }
+
+  /** Spec 408 / main-app spec 049 — drop an armed trailing take profit. */
+  private disarmTrailing(d: Deal, time: number) {
+    d.trailingMode = undefined
+    d.trailingLevel = 0
+    d.bestPrice = 0
+    return this.replaceSlHistoryLine(d, this.getSlHistoryLine(d, time), time)
+  }
+
+  /**
+   * Main-app spec 049 / 050 `closeIsAboveBreakEven`: a trailing take profit
+   * closes only above the average plus the round-trip fee.
+   */
+  private aboveBreakEven(d: Deal, price: number): boolean {
+    const avg = d.avgPrice
+    if (!Number.isFinite(price) || !Number.isFinite(avg) || avg <= 0) {
+      return false
+    }
+    const diff = this.long ? price - avg : avg - price
+    return diff / avg - this.userFee * 2 > 0
   }
 
   private checkPosition(b: FullBar) {
@@ -5848,6 +6232,10 @@ export abstract class Strategy implements StrategyInterface {
       const bOpenLow = { ...b, high: b.open }
       const candleType = this.getCandleType(b)
       let closePrice = 0
+      // spec 408 §4.2: trailing DCA orders walk the same candle path as the
+      // rest of this loop — levels join on the way against the deal, the
+      // trail fires on the way back (before the take profit is tested)
+      const dcaTrail = this.dcaTrailOn
       if (this.long && !tpOrder) {
         if (candleType === CandleTypeEnum.bull) {
           // open -> low. Check DCA and SL
@@ -5855,7 +6243,9 @@ export abstract class Strategy implements StrategyInterface {
           d = r.deal
           closePrice = r.closePrice
           if (d.status !== 'closed') {
-            d = await this.processDCAOrders(d, b)
+            d = dcaTrail
+              ? await this.trailDca(d, [b.open, b.low], b)
+              : await this.processDCAOrders(d, b)
             const slReturn = this.getSLOrder(d, b)
             d = slReturn.deal
             if (slReturn.order) {
@@ -5863,6 +6253,9 @@ export abstract class Strategy implements StrategyInterface {
             }
             // low -> high. Check TP and move SL and check trailing
             if (!tpOrder) {
+              if (dcaTrail) {
+                d = await this.trailDca(d, [b.high], b)
+              }
               const tpReturn = this.filterTP(d, bOpenHigh)
               d = tpReturn.deal
               tpOrder = tpReturn.order
@@ -5877,10 +6270,16 @@ export abstract class Strategy implements StrategyInterface {
                 tpOrder = slNext.order
               }
             }
+            if (dcaTrail && !tpOrder) {
+              d = await this.trailDca(d, [b.close], b)
+            }
           }
         }
         if (candleType === CandleTypeEnum.bear) {
           // open -> high movement. Check TP and move SL and check trailing
+          if (dcaTrail) {
+            d = await this.trailDca(d, [b.open, b.high], b)
+          }
           const tpReturn = this.filterTP(d, bOpenHigh)
           d = tpReturn.deal
           tpOrder = tpReturn.order
@@ -5892,7 +6291,9 @@ export abstract class Strategy implements StrategyInterface {
             d = r.deal
             closePrice = r.closePrice
             if (d.status !== 'closed') {
-              d = await this.processDCAOrders(d, b)
+              d = dcaTrail
+                ? await this.trailDca(d, [b.low], b)
+                : await this.processDCAOrders(d, b)
               const slReturn = this.getSLOrder(d, b)
               d = slReturn.deal
               if (slReturn.order) {
@@ -5902,6 +6303,9 @@ export abstract class Strategy implements StrategyInterface {
           }
           // low -> close movement. Check TP
           if (!tpOrder) {
+            if (dcaTrail) {
+              d = await this.trailDca(d, [b.close], b)
+            }
             const tpReturnNext = this.filterTP(d, bLowClose)
             d = tpReturnNext.deal
             tpOrder = tpReturnNext.order
@@ -5910,6 +6314,9 @@ export abstract class Strategy implements StrategyInterface {
       } else if (!tpOrder) {
         if (candleType === CandleTypeEnum.bull) {
           // open -> low movement. Check TP and move SL and check trailing
+          if (dcaTrail) {
+            d = await this.trailDca(d, [b.open, b.low], b)
+          }
           const tpReturn = this.filterTP(d, bOpenLow)
           d = tpReturn.deal
           tpOrder = tpReturn.order
@@ -5921,7 +6328,9 @@ export abstract class Strategy implements StrategyInterface {
             d = r.deal
             closePrice = r.closePrice
             if (d.status !== 'closed') {
-              d = await this.processDCAOrders(d, b)
+              d = dcaTrail
+                ? await this.trailDca(d, [b.high], b)
+                : await this.processDCAOrders(d, b)
               const slReturn = this.getSLOrder(d, b)
               d = slReturn.deal
               if (slReturn.order) {
@@ -5931,6 +6340,9 @@ export abstract class Strategy implements StrategyInterface {
           }
           // high -> close. Check TP
           if (!tpOrder) {
+            if (dcaTrail) {
+              d = await this.trailDca(d, [b.close], b)
+            }
             const tpReturnNext = this.filterTP(d, bHighClose)
             d = tpReturnNext.deal
             tpOrder = tpReturnNext.order
@@ -5942,7 +6354,9 @@ export abstract class Strategy implements StrategyInterface {
           d = r.deal
           closePrice = r.closePrice
           if (d.status !== 'closed') {
-            d = await this.processDCAOrders(d, bOpenHigh)
+            d = dcaTrail
+              ? await this.trailDca(d, [b.open, b.high], b)
+              : await this.processDCAOrders(d, bOpenHigh)
             const slReturn = this.getSLOrder(d, bOpenHigh)
             d = slReturn.deal
             if (slReturn.order) {
@@ -5951,6 +6365,9 @@ export abstract class Strategy implements StrategyInterface {
 
             // high -> low movement. Check for filled TP and move SL and check trailing
             if (!tpOrder) {
+              if (dcaTrail) {
+                d = await this.trailDca(d, [b.low], b)
+              }
               const tpReturn = this.filterTP(d, b)
               d = tpReturn.deal
               tpOrder = tpReturn.order
@@ -5964,6 +6381,9 @@ export abstract class Strategy implements StrategyInterface {
               if (slReturnNext.order) {
                 tpOrder = slReturnNext.order
               }
+            }
+            if (dcaTrail && !tpOrder) {
+              d = await this.trailDca(d, [b.close], b)
             }
           }
         }

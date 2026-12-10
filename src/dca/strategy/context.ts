@@ -11,6 +11,14 @@ import type {
   CooldownStopTriggerEnum,
 } from '../../types'
 import type { Indicator } from './ti/index'
+import type { TrailState } from '../../helper/trailing'
+
+/**
+ * Spec 408 §4.1 — a base order trailing before its deal starts. `expiresAt`
+ * is set at the first bar the trail sees (expiry counts in candle time from
+ * there); `expireMs` is the limit, 0 = none.
+ */
+export type TrailEntry = TrailState & { symbol: string; expireMs: number }
 
 /**
  * Data type for strategy data arrays
@@ -142,6 +150,11 @@ export class StrategyContext {
 
   // Price tracking
   public next: Map<string, number> = new Map()
+  /**
+   * Spec 408 §4.1 — base orders trailing before their deal starts, at most
+   * one per pair (`entryExecution.trail`).
+   */
+  public trailEntries: Map<string, TrailEntry> = new Map()
   public minPrice: Map<string, number> = new Map()
   public maxPrice: Map<string, number> = new Map()
   public priceMin = 0
@@ -210,6 +223,7 @@ export class StrategyContext {
     this.maxConsecutiveWins = 0
     this.maxConsecutiveLosses = 0
     this.next.clear()
+    this.trailEntries.clear()
     this.minPrice.clear()
     this.maxPrice.clear()
     this.position.clear()

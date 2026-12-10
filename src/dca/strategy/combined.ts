@@ -268,6 +268,14 @@ class CombinedStrategy extends Strategy implements StrategyInterface {
       }
       await s.processBar(checkPortfolio, b, interval)
     }
+    // spec 408 §4.1: a trailing base order moves after the bar was processed,
+    // on the lowest interval only (a controlled-mode bar comes without one)
+    if (
+      Strategy.trailEntries.size &&
+      (!interval || interval === Strategy.lowestInterval)
+    ) {
+      this.advanceTrailEntries(b)
+    }
   }
 
   /**
@@ -317,6 +325,17 @@ class CombinedStrategy extends Strategy implements StrategyInterface {
         return
       }
       s.processTrade(trade, candles)
+    }
+    if (Strategy.trailEntries.size) {
+      const price = +trade.price
+      this.advanceTrailEntries({
+        open: price,
+        high: price,
+        low: price,
+        close: price,
+        time: trade.timestamp,
+        symbol: trade.symbol,
+      })
     }
   }
 
