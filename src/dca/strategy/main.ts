@@ -63,6 +63,10 @@ import { dealStatsOf } from '../../helper/dealStats'
 import { MathHelper } from '../../helper/math'
 import findUSDRate from '../../helper/price'
 import type { Indicator } from './ti/index'
+import type {
+  IndicatorSourceBars,
+  IndicatorSourceSeries,
+} from '../../helper/indicatorSource'
 import {
   entryTakenThisBar,
   maxPositionEntriesOf,
@@ -232,7 +236,9 @@ export interface StrategyInterface {
     { unrealizedProfit: number; usage: number }
   >
   getOtherIntervals(): { interval: ExchangeIntervals; countBack: number }[]
+  getSourceSeries(): IndicatorSourceSeries[]
   loadData(data: DataType[], start?: number): void
+  loadSourceData(series: IndicatorSourceBars[]): void
   test(
     start: number,
     end: number,
@@ -579,6 +585,15 @@ export abstract class Strategy implements StrategyInterface {
   }
   static set dataMap(value: Map<ExchangeIntervals, Map<string, FullBar>>) {
     StrategyContextManager.getActiveContext().dataMap = value
+  }
+
+  static get sourceDataMap(): Map<ExchangeIntervals, Map<string, FullBar[]>> {
+    return StrategyContextManager.getActiveContext().sourceDataMap
+  }
+  static set sourceDataMap(
+    value: Map<ExchangeIntervals, Map<string, FullBar[]>>,
+  ) {
+    StrategyContextManager.getActiveContext().sourceDataMap = value
   }
 
   private readonly slippage?: number
@@ -1238,6 +1253,36 @@ export abstract class Strategy implements StrategyInterface {
     countBack: number
   }[] {
     return []
+  }
+
+  /** Spec 419 — the source series this strategy's indicators read. */
+  public getSourceSeries(): IndicatorSourceSeries[] {
+    return []
+  }
+
+  /**
+   * Spec 419 — candles of the indicator data sources. Kept apart from
+   * `Strategy.data`: they never move a price, fill an order or reach the
+   * portfolio or the hooks.
+   */
+  public loadSourceData(series: IndicatorSourceBars[]): void {
+    const map: Map<ExchangeIntervals, Map<string, FullBar[]>> = new Map()
+    for (const s of series) {
+      let byKey = map.get(s.interval)
+      if (!byKey) {
+        byKey = new Map()
+        map.set(s.interval, byKey)
+      }
+      const bars = [...(byKey.get(s.key) ?? []), ...s.bar]
+        .map((b) => ({ ...b, symbol: s.key }))
+        .sort((a, b) => a.time - b.time)
+      // one candle per time
+      const unique = bars.filter(
+        (b, k) => k === 0 || b.time !== bars[k - 1].time,
+      )
+      byKey.set(s.key, unique)
+    }
+    Strategy.sourceDataMap = map
   }
 
   public abstract test(start: number, end: number): Promise<void>

@@ -6,6 +6,7 @@ import type { ExchangeIntervals, FullBar, TradeResponse } from '../../types'
 
 import { timeIntervalMap, DirName } from '../../types'
 import { StrategyContextManager } from './context'
+import type { IndicatorSourceSeries } from '../../helper/indicatorSource'
 
 let getFileLinesSync: (
   file: string,
@@ -350,6 +351,21 @@ class CombinedStrategy extends Strategy implements StrategyInterface {
       }
     }
     return Array.from(map).map(([k, v]) => ({ interval: k, countBack: v }))
+  }
+
+  public override getSourceSeries(): IndicatorSourceSeries[] {
+    const map: Map<string, IndicatorSourceSeries> = new Map()
+    for (const s of this.strategies) {
+      for (const series of s.getSourceSeries()) {
+        const id = `${series.interval}@${series.key}`
+        const known = map.get(id)
+        map.set(id, {
+          ...series,
+          countBack: Math.max(known?.countBack ?? 0, series.countBack),
+        })
+      }
+    }
+    return [...map.values()]
   }
 }
 

@@ -51,6 +51,7 @@ import {
 } from '../../../types'
 
 import type {
+  ExchangeEnum,
   IndicatorHistory,
   IndicatorConfigBackTesting,
   MAResult,
@@ -60,6 +61,11 @@ import type {
   SettingsIndicatorGroup,
 } from '../../../types'
 import type { DataType, StrategyInput } from '../main'
+import {
+  indicatorSourceAllowed,
+  indicatorSourceKey,
+} from '../../../helper/indicatorSource'
+import type { IndicatorSourceSeries } from '../../../helper/indicatorSource'
 import {
   DIVResult,
   OBFVGResult,
@@ -223,6 +229,14 @@ export type Indicator = {
   ignore: boolean
   symbol: string
   groupId: string
+  /**
+   * Spec 419 — the series the indicator is fed from: the traded pair
+   * (`symbol`), or `src:<sourceSymbol>@<exchange>` when it reads another
+   * pair or exchange. `symbol` stays the traded pair either way.
+   */
+  dataKey: string
+  /** Set when `dataKey` is a source series. */
+  source?: { symbol: string; exchange: ExchangeEnum }
 }
 
 class TIStrategy extends Strategy implements StrategyInterface {
@@ -246,6 +260,9 @@ class TIStrategy extends Strategy implements StrategyInterface {
    */
   private indicatorPositions: Map<string, number[]> = new Map()
   private indicatorPositionsSize = -1
+  /** spec 419: how many source candles each sourced indicator has had */
+  private sourceCursor: WeakMap<InternalIndicator, number> = new WeakMap()
+  private hasSourced = false
   constructor(input: StrategyInput) {
     /* input.settings.indicators = input.settings.indicators.filter(
       (i) => i.indicatorAction !== IndicatorAction.stopBot,
@@ -258,6 +275,7 @@ class TIStrategy extends Strategy implements StrategyInterface {
       return ind.length > 0
     })
     this.hasSessionInd = !!indicators?.find(isClockSession)
+    let sourceIgnored = false
     for (const s of input.symbols) {
       for (const i of indicators.filter(
         (_i) => _i.type !== IndicatorEnum.unpnl && !isClockSession(_i),
@@ -731,6 +749,21 @@ class TIStrategy extends Strategy implements StrategyInterface {
         const ind = new InternalIndicator(
           withSmoothing(i, withIndicatorModes(i, indicatorConfig)),
         )
+        // spec 419: a data source, unless its use is refused (§4), where
+        // the stored source is ignored and the traded pair is read
+        let sourceKey = indicatorSourceKey(i, s.pair, input.exchange)
+        if (sourceKey && !indicatorSourceAllowed(i, this.settings)) {
+          sourceKey = undefined
+          sourceIgnored = true
+        }
+        const dataKey = sourceKey ?? s.pair
+        const source =
+          sourceKey && i.sourceSymbol
+            ? {
+                symbol: i.sourceSymbol,
+                exchange: i.sourceExchange ?? input.exchange,
+              }
+            : undefined
         Strategy.indicators.push({
           instance: ind,
           data: [],
@@ -745,6 +778,8 @@ class TIStrategy extends Strategy implements StrategyInterface {
           ignore: false,
           symbol: s.pair,
           groupId: i.groupId,
+          dataKey,
+          source,
         })
         if (
           type === IndicatorEnum.ma &&
@@ -774,6 +809,10 @@ class TIStrategy extends Strategy implements StrategyInterface {
             ignore: true,
             symbol: s.pair,
             groupId: '',
+            // the MA-crossing / second-oscillator child reads its
+            // parent's source (spec 419 §2 rule 4)
+            dataKey,
+            source,
           })
         }
         if (
@@ -809,9 +848,19 @@ class TIStrategy extends Strategy implements StrategyInterface {
             ignore: true,
             symbol: s.pair,
             groupId: '',
+            // the MA-crossing / second-oscillator child reads its
+            // parent's source (spec 419 §2 rule 4)
+            dataKey,
+            source,
           })
         }
       }
+    }
+    this.hasSourced = Strategy.indicators.some((i) => !!i.source)
+    if (sourceIgnored) {
+      Strategy.messages.push(
+        'An indicator data source was ignored: it is not available where the indicator sets a price or a distance, so that indicator reads the traded pair.',
+      )
     }
     // Add session mock indicators (in / out clock filters) for each symbol
     for (const sessionIndicator of (indicators ?? []).filter(isClockSession)) {
@@ -827,6 +876,7 @@ class TIStrategy extends Strategy implements StrategyInterface {
           ignore: false,
           symbol: s.pair,
           groupId: sessionIndicator.groupId,
+          dataKey: s.pair,
         })
       }
     }
@@ -881,6 +931,27 @@ class TIStrategy extends Strategy implements StrategyInterface {
       intervals.push({ interval: Strategy.lowestInterval, countBack: 0 })
     }
     return intervals
+  }
+
+  /**
+   * Spec 419 — one entry per distinct (source, interval) the sourced
+   * indicators read, with the warm-up they need.
+   */
+  public override getSourceSeries(): IndicatorSourceSeries[] {
+    const map: Map<string, IndicatorSourceSeries> = new Map()
+    for (const i of Strategy.indicators) {
+      if (!i.source || !i.instance) continue
+      const id = `${i.interval}@${i.dataKey}`
+      const known = map.get(id)
+      map.set(id, {
+        key: i.dataKey,
+        symbol: i.source.symbol,
+        exchange: i.source.exchange,
+        interval: i.interval,
+        countBack: Math.max(known?.countBack ?? 0, i.instance.length),
+      })
+    }
+    return [...map.values()]
   }
 
   public async test(): Promise<void> {
@@ -964,9 +1035,13 @@ class TIStrategy extends Strategy implements StrategyInterface {
           continue
         }
 
+        // a sourced indicator (spec 419) never reads the traded pair's
+        // candles
         const indicator = Strategy.indicators.find(
           (i) =>
-            i.interval === c.interval && i.symbol === c.candle?.[0]?.symbol,
+            i.interval === c.interval &&
+            i.symbol === c.candle?.[0]?.symbol &&
+            !i.source,
         )
         for (const _c of c.candle) {
           if (indicator && indicator.instance) {
@@ -1048,7 +1123,10 @@ class TIStrategy extends Strategy implements StrategyInterface {
     if (Strategy.useFile && interval) {
       for (const i of Strategy.indicators.filter(
         (_i) =>
-          _i.interval === interval && _i.symbol === bar.symbol && _i.instance,
+          _i.interval === interval &&
+          _i.symbol === bar.symbol &&
+          _i.instance &&
+          !_i.source,
       )) {
         i.instance.updateValue(
           {
@@ -1065,12 +1143,16 @@ class TIStrategy extends Strategy implements StrategyInterface {
     } else {
       const lowestIndicators = Strategy.indicators.filter(
         (i) =>
-          i.interval === Strategy.lowestInterval && i.symbol === bar.symbol,
+          i.interval === Strategy.lowestInterval &&
+          i.symbol === bar.symbol &&
+          !i.source,
       )
       hasLowest = hasLowest || lowestIndicators.length > 0
       const restIndicators = Strategy.indicators.filter(
         (i) =>
-          i.interval !== Strategy.lowestInterval && i.symbol === bar.symbol,
+          i.interval !== Strategy.lowestInterval &&
+          i.symbol === bar.symbol &&
+          !i.source,
       )
       for (const i of lowestIndicators.filter((_i) => _i.instance)) {
         i.instance.updateValue(
@@ -1168,6 +1250,15 @@ class TIStrategy extends Strategy implements StrategyInterface {
         }
       }
     }
+    // spec 419: sourced indicators, fed the same way in memory and file
+    // mode, at the traded pair's bars of the lowest interval
+    if (
+      this.hasSourced &&
+      (!interval || interval === Strategy.lowestInterval) &&
+      this.feedSourced(bar)
+    ) {
+      hasLowest = true
+    }
     let isProcess = bar.time >= Strategy.start
     if (Strategy.useFile) {
       isProcess = isProcess && interval === Strategy.lowestInterval
@@ -1190,6 +1281,49 @@ class TIStrategy extends Strategy implements StrategyInterface {
         }
       }
     })
+  }
+
+  /**
+   * Spec 419 — feeds the sourced indicators of `bar`'s pair every candle of
+   * their source series they have not had yet, up to the moment `bar`
+   * stands for: a candle of the lowest interval at the same open time, a
+   * candle of a higher interval as the higher-interval lookup feeds one
+   * (open time up to the end of `bar`). Source candles only ever reach the
+   * indicator; they never set a price. Returns whether the pair has any
+   * sourced indicator (they count as updated every bar, so the conditions
+   * are checked at every bar, in memory and in file mode alike).
+   */
+  private feedSourced(bar: FullBar): boolean {
+    let any = false
+    const lowestMs =
+      timeIntervalMap[Strategy.lowestInterval ?? Strategy.interval]
+    for (const i of Strategy.indicators) {
+      if (!i.source || i.symbol !== bar.symbol || !i.instance) continue
+      any = true
+      const series = Strategy.sourceDataMap.get(i.interval)?.get(i.dataKey)
+      if (!series?.length) continue
+      const limit =
+        i.interval === (Strategy.lowestInterval ?? Strategy.interval)
+          ? bar.time
+          : bar.time + lowestMs
+      let k = this.sourceCursor.get(i.instance) ?? 0
+      for (; k < series.length && series[k].time <= limit; k++) {
+        const b = series[k]
+        i.instance.updateValue(
+          {
+            o: b.open,
+            h: b.high,
+            l: b.low,
+            c: b.close,
+            v: b.volume ?? 0,
+          },
+          b.time,
+          this.updateIndicatorData(i),
+        )
+      }
+      this.sourceCursor.set(i.instance, k)
+    }
+    return any
   }
 
   private positionsOf(id: string): number[] {

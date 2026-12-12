@@ -66,6 +66,13 @@ export class StrategyContext {
   // Data storage
   public data: DataType[] = []
   public dataMap: Map<ExchangeIntervals, Map<string, FullBar>> = new Map()
+  /**
+   * Spec 419 — candles of indicator data sources (another pair or exchange),
+   * by interval, then by source key, in time order. Never part of `data`:
+   * they feed sourced indicators only, never prices, fills or the portfolio.
+   */
+  public sourceDataMap: Map<ExchangeIntervals, Map<string, FullBar[]>> =
+    new Map()
   public portfolio: Map<number, number> = new Map()
   public indicatorEvents: IndicatorsEvents[] = []
   public indicators: Indicator[] = []
@@ -235,6 +242,7 @@ export class StrategyContext {
     this.initialBalanceUsd = 0
     this.lowestDataForBnH.clear()
     this.dataMap.clear()
+    this.sourceDataMap.clear()
     this.indicators = []
     this.previousDeal = undefined
     this.priceMin = 0

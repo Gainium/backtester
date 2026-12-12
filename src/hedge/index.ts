@@ -15,6 +15,7 @@ import {
   StrategyEnum,
 } from '../types'
 import { StrategyContextManager } from '../dca/strategy/context'
+import type { IndicatorSourceBars } from '../helper/indicatorSource'
 
 type UniqueIntervalResponse = {
   interval: ExchangeIntervals
@@ -278,6 +279,9 @@ class HedgeBacktesting extends Backtesting {
     bars?: {
       long: { bar: FullBar[]; interval: ExchangeIntervals }[]
       short: { bar: FullBar[]; interval: ExchangeIntervals }[]
+      /** spec 419 — each leg's indicator data-source candles */
+      longSource?: IndicatorSourceBars[]
+      shortSource?: IndicatorSourceBars[]
     },
     updateProgress?: (value: number, text: string) => void,
     loadDataCallBack?: () => void,
@@ -292,6 +296,8 @@ class HedgeBacktesting extends Backtesting {
     const { strategiesInfo, longPeriod, shortPeriod } = config
     let longBars: { bar: FullBar[]; interval: ExchangeIntervals }[] = []
     let shortBars: { bar: FullBar[]; interval: ExchangeIntervals }[] = []
+    let longSource: IndicatorSourceBars[] | undefined
+    let shortSource: IndicatorSourceBars[] | undefined
 
     if (!bars) {
       const uniqueCombinations = this.getUniqueIntervalSymbolExchange(config)
@@ -348,9 +354,36 @@ class HedgeBacktesting extends Backtesting {
       // Step 4: Split bars into long and short arrays based on strategies
       longBars = this.legBars(strategiesInfo.long, longPeriod, allDataMap)
       shortBars = this.legBars(strategiesInfo.short, shortPeriod, allDataMap)
+
+      // spec 419: each leg's indicator data sources, loaded apart from the
+      // traded candles
+      this.setLongContext()
+      const longSeries = this.longBacktester.getSourceSeries()
+      this.setShortContext()
+      const shortSeries = this.shortBacktester.getSourceSeries()
+      const sourceTotal =
+        uniqueCombinations.length + longSeries.length + shortSeries.length
+      if (longSeries.length) {
+        longSource = await this._loadSourceData(
+          longSeries,
+          longPeriod,
+          uniqueCombinations.length,
+          sourceTotal,
+        )
+      }
+      if (shortSeries.length) {
+        shortSource = await this._loadSourceData(
+          shortSeries,
+          shortPeriod,
+          uniqueCombinations.length + longSeries.length,
+          sourceTotal,
+        )
+      }
     } else {
       longBars = bars.long
       shortBars = bars.short
+      longSource = bars.longSource
+      shortSource = bars.shortSource
     }
     //const start = new Date().getTime()
 
@@ -414,9 +447,15 @@ class HedgeBacktesting extends Backtesting {
 
       // Initialize both strategies for controlled processing with their respective data
       this.setLongContext()
-      await this.longBacktester.initializeForControlledProcessing(longBars)
+      await this.longBacktester.initializeForControlledProcessing(
+        longBars,
+        longSource,
+      )
       this.setShortContext()
-      await this.shortBacktester.initializeForControlledProcessing(shortBars)
+      await this.shortBacktester.initializeForControlledProcessing(
+        shortBars,
+        shortSource,
+      )
       const longEveryHundredBar = new Set(
         [...longTimeSet.values()].reduce((acc, time, index) => {
           if (index % 100 === 0 || acc.length === 0) {
@@ -543,23 +582,33 @@ class HedgeBacktesting extends Backtesting {
     } else {
       this.setLongContext()
       let p = 0
-      const longResult = await this.longBacktester.test(longBars, (v, t) => {
-        if (p % 2 === 0 && updateProgress) {
-          updateProgress(v * 0.5, t)
-        }
-        p++
-      })
+      const longResult = await this.longBacktester.test(
+        longBars,
+        (v, t) => {
+          if (p % 2 === 0 && updateProgress) {
+            updateProgress(v * 0.5, t)
+          }
+          p++
+        },
+        undefined,
+        longSource,
+      )
 
       if (!longResult) {
         return
       }
       this.setShortContext()
-      const shortResult = await this.shortBacktester.test(shortBars, (v, t) => {
-        if (p % 2 === 0 && updateProgress) {
-          updateProgress(v * 0.5 + 0.5, t)
-        }
-        p++
-      })
+      const shortResult = await this.shortBacktester.test(
+        shortBars,
+        (v, t) => {
+          if (p % 2 === 0 && updateProgress) {
+            updateProgress(v * 0.5 + 0.5, t)
+          }
+          p++
+        },
+        undefined,
+        shortSource,
+      )
 
       if (!shortResult) {
         return

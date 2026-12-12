@@ -16,6 +16,19 @@ import type {
   SavedBar,
 } from './types'
 import { v4 } from 'uuid'
+import type {
+  IndicatorSourceBars,
+  IndicatorSourceSeries,
+} from './helper/indicatorSource'
+
+export {
+  indicatorSourceAllowed,
+  indicatorSourceKey,
+} from './helper/indicatorSource'
+export type {
+  IndicatorSourceBars,
+  IndicatorSourceSeries,
+} from './helper/indicatorSource'
 
 type SaveFileFn = (
   fileName: string,
@@ -316,6 +329,54 @@ class Backtesting {
       })
     }
     return []
+  }
+
+  /**
+   * Spec 419 — loads indicator data-source series through the host's
+   * `loadData`, one call per series: `pair` = the source symbol, `exchange`
+   * = the source exchange (hosts must honour it), base / quote = the assets
+   * of a traded pair with that symbol, else ''. Never written to the working
+   * file and never part of the traded data: the bars come back filed under
+   * the series key.
+   */
+  public async _loadSourceData(
+    series: IndicatorSourceSeries[],
+    period: { from: number; to: number },
+    index = 0,
+    total = series.length,
+  ): Promise<IndicatorSourceBars[]> {
+    const result: IndicatorSourceBars[] = []
+    if (!this.loadFn) {
+      return result
+    }
+    let k = 0
+    for (const s of series) {
+      const traded = this.symbols.get(s.symbol)
+      const bars = await this.loadFn(
+        s.symbol,
+        traded?.baseAsset.name ?? '',
+        traded?.quoteAsset.name ?? '',
+        tvIntervalMap[s.interval] as ResolutionString,
+        {
+          from:
+            (period.from * 1000 - s.countBack * timeIntervalMap[s.interval]) /
+            1000,
+          to: period.to,
+          firstDataRequest: false,
+          countBack: s.countBack,
+        },
+        s.exchange,
+        index + k,
+        total,
+      )
+      k++
+      result.push({
+        key: s.key,
+        interval: s.interval,
+        bar: bars.map((b) => ({ ...b, symbol: s.key })),
+      })
+    }
+    return result
   }
 }
 

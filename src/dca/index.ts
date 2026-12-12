@@ -17,6 +17,10 @@ import {
 import getStrategyBySettings, { StrategyInterface } from './strategy'
 
 import { withIndicatorIds } from '../helper/utils'
+import type {
+  IndicatorSourceBars,
+  IndicatorSourceSeries,
+} from '../helper/indicatorSource'
 
 import { withSinglePositionSettings } from './strategy/singlePosition'
 
@@ -137,10 +141,29 @@ class DCABacktesting extends Backtesting {
     }
   }
 
+  /**
+   * Spec 419 — the indicator data-source series this backtest reads (another
+   * pair's or exchange's candles), one per (source, interval), with the
+   * warm-up they need. A host that passes `bars` to `test` passes their
+   * candles as `sourceBars`.
+   */
+  public getSourceSeries(): IndicatorSourceSeries[] {
+    return this.strategy?.getSourceSeries() ?? []
+  }
+
+  /**
+   * @param bars traded candles per interval; omitted: loaded through
+   * `loadData`
+   * @param sourceBars spec 419 — candles of the indicator data sources
+   * (`getSourceSeries()`), filed by `key`. Omitted: loaded through
+   * `loadData` when `bars` is omitted too; with `bars` and no `sourceBars`,
+   * sourced indicators get no candles and their conditions stay false.
+   */
   public async test(
     bars?: { bar: FullBar[]; interval: ExchangeIntervals }[],
     updateProgress?: (value: number, text: string) => void,
     loadDataCallBack?: () => void,
+    sourceBars?: IndicatorSourceBars[],
   ) {
     if (!this.strategy) {
       return
@@ -202,6 +225,15 @@ class DCABacktesting extends Backtesting {
         testData = [{ bar: data, interval: this.interval }]
       } else {
         let i = 0
+        const sourceSeries = this.strategy.getSourceSeries()
+        if (!sourceBars && sourceSeries.length) {
+          sourceBars = await this._loadSourceData(
+            sourceSeries,
+            this.period,
+            otherIntervals.length * this.symbols.size,
+            otherIntervals.length * this.symbols.size + sourceSeries.length,
+          )
+        }
         for (const oi of otherIntervals) {
           await this._loadData(
             oi.interval,
@@ -242,6 +274,9 @@ class DCABacktesting extends Backtesting {
     )
     /*  : this.period.from * 1000 */
     this.strategy.loadData(testData, startTime)
+    if (sourceBars?.length) {
+      this.strategy.loadSourceData(sourceBars)
+    }
 
     const lowest = testData.find((d) => d.interval === lowestInterval)
     let firstTime = lowest?.bar[0]?.time ?? 0
@@ -445,6 +480,7 @@ class DCABacktesting extends Backtesting {
   // Method to initialize strategy for controlled processing
   public async initializeForControlledProcessing(
     bars: { bar: FullBar[]; interval: ExchangeIntervals }[],
+    sourceBars?: IndicatorSourceBars[],
   ): Promise<boolean> {
     if (!this.strategy) {
       return false
@@ -466,6 +502,9 @@ class DCABacktesting extends Backtesting {
     )
 
     this.strategy.loadData(bars, startTime)
+    if (sourceBars?.length) {
+      this.strategy.loadSourceData(sourceBars)
+    }
 
     // Initialize the strategy
     await this.strategy.preTest()

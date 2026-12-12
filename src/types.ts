@@ -693,6 +693,15 @@ export type SettingsIndicators = {
   /** Display only: keep the indicator off the chart. */
   hideOnChart?: boolean
   indicatorInterval: ExchangeIntervals
+  /**
+   * Data source (spec 419): the pair whose candles this indicator computes
+   * on, in the source exchange's native symbol. Unset: the pair the bot
+   * trades. Signal only: never a price or a distance on the traded pair (see
+   * `indicatorSourceAllowed`).
+   */
+  sourceSymbol?: string
+  /** Exchange of `sourceSymbol`. Unset: the bot's exchange. */
+  sourceExchange?: ExchangeEnum
   signal?: TradingviewAnalysisSignalEnum
   condition?: TradingviewAnalysisConditionEnum
   rsiValue?: rsiValueEnum

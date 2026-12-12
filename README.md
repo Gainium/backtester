@@ -69,6 +69,34 @@ const results = await hedgeBacktester.test({
 })
 ```
 
+### Indicator data sources
+
+An indicator can compute on another pair's or another exchange's candles:
+set `sourceSymbol` (the exchange-native symbol) and optionally
+`sourceExchange` (default: the bot's exchange) on the indicator. The source
+is a signal only: its candles feed that indicator (and its MA-crossing /
+second-oscillator child) and never set a price, fill an order or reach the
+portfolio. A source equal to the traded pair on the bot's exchange is the
+same as no source. Until the source has candles, the indicator has no value
+and its condition is false.
+
+A source is ignored where the indicator's value is used as a price or a
+distance on the traded pair. `indicatorSourceAllowed(indicator, settings)`
+(exported from the package entry) is that rule, for forms and validators.
+
+Loading:
+
+- `test()` with no bars loads each source series once through `loadData`:
+  `loadData(sourceSymbol, base, quote, resolution, period, sourceExchange,
+  index, total)`, where base / quote are the assets of a traded pair with the
+  same symbol, else `''`. **Hosts must honour the `exchange` argument.**
+- `test(bars, updateProgress, loadDataCallBack, sourceBars)` with bars: pass
+  the source candles as `sourceBars`, one `{ key, interval, bar }` per entry
+  of `backtester.getSourceSeries()` (each gives `key`, `symbol`, `exchange`,
+  `interval` and the warm-up `countBack`). Without `sourceBars` the sourced
+  conditions stay false.
+- Hedge: `test({ long, short, longSource, shortSource })`.
+
 ## Strategy Types
 
 ### DCA (Dollar Cost Averaging)
