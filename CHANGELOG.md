@@ -5,6 +5,12 @@ All notable changes to the Gainium Backtester library will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.34.0] - 2026-12-12
+
+### Added
+
+- Indicators can compute on another pair's or exchange's candles in backtests
+
 ## [1.33.0] - 2026-12-10
 
 ### Added
