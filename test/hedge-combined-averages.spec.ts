@@ -475,3 +475,66 @@ describe('Hedge Combined result on a real run (spec 017)', () => {
     }
   })
 })
+
+/**
+ * Spec 018. Combined maxDrawDownPerc is the % of the leg whose (worse)
+ * maxDrawDownUsd is shown beside it; a leg's % is >= 0, its USD <= 0.
+ */
+describe('Hedge Combined max drawdown % (spec 018)', () => {
+  const dd = (
+    base: DCABacktestingResult,
+    usd: number,
+    perc: number,
+  ): DCABacktestingResult => ({
+    ...base,
+    financial: {
+      ...base.financial,
+      maxDrawDown: usd,
+      maxDrawDownUsd: usd,
+      maxDrawDownPerc: perc,
+    },
+  })
+
+  it('§1.1 one leg without drawdown does not zero the Combined %', () => {
+    const f = combine(dd(L, 0, 0), dd(S, -2198.74, 201.49)).hedgeResult
+      .financial
+    expect(f.maxDrawDownUsd).to.equal(-2198.74)
+    expect(f.maxDrawDownPerc).to.equal(201.49)
+  })
+
+  it('§1.1 the % comes from the worse-USD leg', () => {
+    const f = combine(dd(L, -2969.79, 27.83), dd(S, -10784.42, 374.11))
+      .hedgeResult.financial
+    expect(f.maxDrawDownUsd).to.equal(-10784.42)
+    expect(f.maxDrawDownPerc).to.equal(374.11)
+    // different budgets: larger loss in USD, smaller in %
+    const g = combine(dd(L, -1000, 10), dd(S, -500, 50)).hedgeResult.financial
+    expect(g.maxDrawDownUsd).to.equal(-1000)
+    expect(g.maxDrawDownPerc).to.equal(10)
+  })
+
+  it('§1.2 equal USD drawdowns take the larger %', () => {
+    const f = combine(dd(L, -500, 20), dd(S, -500, 30)).hedgeResult.financial
+    expect(f.maxDrawDownPerc).to.equal(30)
+  })
+
+  it('§1.3 no drawdown on either leg gives 0', () => {
+    const f = combine(dd(L, 0, 0), dd(S, 0, 0)).hedgeResult.financial
+    expect(f.maxDrawDownUsd).to.equal(0)
+    expect(f.maxDrawDownPerc).to.equal(0)
+  })
+
+  it('§4 max deal loss fields stay the worse (lowest) leg', () => {
+    const l = {
+      ...L,
+      financial: { ...L.financial, maxDealLossUsd: -50, maxDealLossPerc: -5 },
+    }
+    const s = {
+      ...S,
+      financial: { ...S.financial, maxDealLossUsd: -80, maxDealLossPerc: -8 },
+    }
+    const f = combine(l, s).hedgeResult.financial
+    expect(f.maxDealLossUsd).to.equal(-80)
+    expect(f.maxDealLossPerc).to.equal(-8)
+  })
+})

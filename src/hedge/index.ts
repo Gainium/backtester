@@ -836,10 +836,19 @@ class HedgeBacktesting extends Backtesting {
             longResult.financial.maxDrawDownUsd,
             shortResult.financial.maxDrawDownUsd,
           ),
-          maxDrawDownPerc: Math.min(
-            longResult.financial.maxDrawDownPerc,
-            shortResult.financial.maxDrawDownPerc,
-          ),
+          // A leg's drawdown % is >= 0 while its USD is <= 0: take the % of
+          // the leg whose (worse) USD is reported above, larger % on a tie.
+          maxDrawDownPerc:
+            longResult.financial.maxDrawDownUsd <
+            shortResult.financial.maxDrawDownUsd
+              ? longResult.financial.maxDrawDownPerc
+              : longResult.financial.maxDrawDownUsd >
+                  shortResult.financial.maxDrawDownUsd
+                ? shortResult.financial.maxDrawDownPerc
+                : Math.max(
+                    longResult.financial.maxDrawDownPerc,
+                    shortResult.financial.maxDrawDownPerc,
+                  ),
           initialBalanceUsd:
             longResult.financial.initialBalanceUsd +
             shortResult.financial.initialBalanceUsd,
