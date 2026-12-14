@@ -5,6 +5,12 @@ All notable changes to the Gainium Backtester library will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.35.0] - 2026-12-14
+
+### Added
+
+- Grid trailing up and trailing down: the grid moves up one step when price breaks above it, and adds buy levels below it down to a floor
+
 ## [1.34.1] - 2026-12-13
 
 ### Fixed
