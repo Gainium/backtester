@@ -1577,6 +1577,8 @@ export enum ExchangeEnum {
   paperKrakenCoinm = 'paperKrakenCoinm',
   asterUsdm = 'asterUsdm',
   paperAsterUsdm = 'paperAsterUsdm',
+  aster = 'aster',
+  paperAster = 'paperAster',
 }
 
 export type DCAGrid = {
