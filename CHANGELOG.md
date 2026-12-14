@@ -5,6 +5,12 @@ All notable changes to the Gainium Backtester library will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.36.0] - 2026-12-14
+
+### Added
+
+- Grid trailing on linear futures grids: both directions shift the range one step (level count, budget and position size unchanged), a one-direction move carries the price stop loss, and a move can pause for the leverage limit
+
 ## [1.35.0] - 2026-12-14
 
 ### Added
