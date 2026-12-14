@@ -20,6 +20,8 @@ class BotFunctions {
 
   /** Spec 430: per-level quote pinned while the grid trails. */
   public fixedQuoteAmount = 0
+  /** Spec 433: per-level base quantity pinned while a futures grid trails. */
+  public fixedBaseAmount = 0
 
   utils: BotUtils
 
@@ -226,6 +228,7 @@ class BotFunctions {
         useOrderInAdvance,
         _side: side,
         _fixedQuoteAmount: this.fixedQuoteAmount || undefined,
+        _fixedBaseAmount: this.fixedBaseAmount || undefined,
       },
       all,
       nosplice,

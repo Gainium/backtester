@@ -7,6 +7,8 @@ class BotUtils {
 
   /** Quote amount of one level from the last createGridOrders (spec 430). */
   public lastGridQuoteAmount = 0
+  /** Spec 433: the per-level base quantity of the last futures sizing. */
+  public lastGridBaseAmount = 0
 
   // `tradesBacktest` no longer changes anything here — order quantities are
   // rounded to the lot step the same way in both backtest modes. Kept so the
@@ -300,6 +302,7 @@ class BotUtils {
       combo,
       _side,
       _fixedQuoteAmount,
+      _fixedBaseAmount,
     }: {
       lowPrice: string | number
       topPrice: string | number
@@ -326,6 +329,8 @@ class BotUtils {
       _side: BotOrderSideEnum
       /** Spec 430: per-level quote pinned while a grid trails. */
       _fixedQuoteAmount?: number
+      /** Spec 433: per-level base quantity pinned while a futures grid trails. */
+      _fixedBaseAmount?: number
     },
     all = false,
     nosplice = false,
@@ -462,6 +467,10 @@ class BotUtils {
             true,
           )
         }
+        if (_fixedBaseAmount && _fixedBaseAmount > 0) {
+          baseAmount = _fixedBaseAmount
+        }
+        this.lastGridBaseAmount = baseAmount
       }
     }
     if (coinm) {

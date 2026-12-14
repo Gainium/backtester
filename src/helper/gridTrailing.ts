@@ -79,6 +79,8 @@ export type GridTrailingState = {
   originBudget: number
   /** Quote amount of one level when trailing started; pins order sizes. */
   levelQuote: number
+  /** Spec 433: futures levels keep this base quantity while trailing. */
+  levelBase?: number
   movesUp: number
   /** Futures: down shifts (spot trailing down extends instead). */
   movesDown?: number
@@ -126,8 +128,12 @@ export function gridTrailingIneligible(
   },
 ): string | null {
   if (s.futures) {
+    // Linear futures grids are always sized in base: each level keeps its
+    // base quantity while the grid trails.
     if (s.coinm) return 'Trailing is not available on COIN-M futures yet'
-  } else if (s.strategy && s.strategy !== 'LONG')
+    return null
+  }
+  if (s.strategy && s.strategy !== 'LONG')
     return 'Trailing is available on Long spot grid bots only'
   if (s.orderFixedIn && s.orderFixedIn !== 'quote')
     return 'Trailing needs the order size fixed in the quote currency'
@@ -159,6 +165,7 @@ export function gridStepDown(s: GridTrailingSettings, price: number): number {
 export function initGridTrailingState(
   s: GridTrailingSettings,
   levelQuote: number,
+  levelBase?: number,
 ): GridTrailingState {
   return {
     originLow: num(s.lowPrice),
@@ -166,6 +173,7 @@ export function initGridTrailingState(
     originLevels: num(s.levels),
     originBudget: num(s.budget),
     levelQuote,
+    ...(levelBase && levelBase > 0 ? { levelBase } : {}),
     movesUp: 0,
     movesDown: 0,
     levelsAddedDown: 0,

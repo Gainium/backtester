@@ -1009,10 +1009,21 @@ export class Strategy implements StrategyInterface {
       this.startWorkingShift(bar.time)
       this.createGrids(bar.close, BotOrderSideEnum.buy)
       if (gridTrailingOn(this.settings) && !this.trailingState) {
-        const levelQuote = this.botFunctions.utils.lastGridQuoteAmount
+        const levelBase = this.futures
+          ? this.botFunctions.utils.lastGridBaseAmount
+          : 0
+        // Futures levels are sized in base (spec 433): pin the base quantity.
+        const levelQuote = this.futures
+          ? levelBase * bar.close
+          : this.botFunctions.utils.lastGridQuoteAmount
         if (levelQuote > 0) {
-          this.trailingState = initGridTrailingState(this.settings, levelQuote)
-          this.botFunctions.fixedQuoteAmount = levelQuote
+          this.trailingState = initGridTrailingState(
+            this.settings,
+            levelQuote,
+            levelBase,
+          )
+          if (levelBase > 0) this.botFunctions.fixedBaseAmount = levelBase
+          else this.botFunctions.fixedQuoteAmount = levelQuote
         }
       }
     }

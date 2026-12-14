@@ -6,6 +6,7 @@ import {
   GRID_TRAILING_RETRY_MS,
   applyGridTrailingPlan,
   gridTrailingDownMaxExtra,
+  gridTrailingIneligible,
   gridTrailingStopLossAfter,
   initGridTrailingState,
   planGridTrailing,
@@ -78,6 +79,15 @@ describe('spec 433 — planner', () => {
         now: T,
       }),
     ).to.include({ kind: 'stop', dir: 'down', reason: 'limit' })
+  })
+
+  it('allows base-sized linear futures grids, never COIN-M', () => {
+    expect(
+      gridTrailingIneligible({ futures: true, orderFixedIn: 'base' }),
+    ).to.equal(null)
+    expect(gridTrailingIneligible({ futures: true, coinm: true })).to.be.a(
+      'string',
+    )
   })
 
   it('never offers extra funds on futures', () => {
@@ -178,7 +188,7 @@ const gridSettings = {
   useOrderInAdvance: false,
   prioritize: 'level',
   profitCurrency: 'quote',
-  orderFixedIn: 'quote',
+  orderFixedIn: 'base',
   sellDisplacement: 0,
   gridType: 'arithmetic',
   strategy: 'LONG',
@@ -213,7 +223,7 @@ type Res = {
     moves: { dir: string; low: number; top: number; levels: number }[]
     stopped: null | { dir: string; reason: string }
   }
-  orders: { price: number; side: string }[]
+  orders: { price: number; side: string; qty?: number; origQty?: number }[]
   financial: Record<string, string | number>
 }
 
@@ -263,6 +273,9 @@ describe('spec 433 — futures grid backtest', () => {
         1e-6,
       )
       expect(on.orders.length).to.equal(off.orders.length)
+      // every level keeps the base quantity it started with
+      const qtys = new Set(on.orders.map((o) => +(o.qty ?? o.origQty ?? 0)))
+      expect(qtys.size).to.equal(1)
     })
 
     it(`${futuresStrategy}: shifts up a rally with a constant size`, async () => {
