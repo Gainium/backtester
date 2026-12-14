@@ -2292,6 +2292,12 @@ export type Settings = {
   newProfit?: boolean
   strategy?: StrategyEnum
   futuresStrategy?: FuturesStrategyEnum
+  /** Spec 430: move the grid up one step when price breaks above it. */
+  trailingUp?: boolean
+  trailingUpLimit?: string | number | null
+  /** Spec 430: add buy levels below the grid, down to the limit. */
+  trailingDown?: boolean
+  trailingDownLimit?: string | number | null
 }
 
 export type GridType = 'geometric' | 'arithmetic'
@@ -2368,6 +2374,26 @@ export type GridBacktestingResult = {
   ordersHistory?: (PreparedGrid & {
     avgLine?: boolean
   })[]
+  /** Spec 430: what grid trailing did during the run. */
+  trailing?: {
+    movesUp: number
+    levelsAddedDown: number
+    extraQuote: number
+    moves: {
+      at: number
+      dir: 'up' | 'down'
+      low: number
+      top: number
+      levels: number
+    }[]
+    stopped: null | {
+      dir: 'up' | 'down'
+      reason: 'limit' | 'minOrder' | 'balance'
+      at: number
+    }
+    originLow: number
+    originTop: number
+  }
   noData?: boolean
   financial: {
     freeProfitTotal: number

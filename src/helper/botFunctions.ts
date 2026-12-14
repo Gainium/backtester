@@ -18,6 +18,9 @@ class BotFunctions {
 
   public forceLocal = false
 
+  /** Spec 430: per-level quote pinned while the grid trails. */
+  public fixedQuoteAmount = 0
+
   utils: BotUtils
 
   constructor(
@@ -222,6 +225,7 @@ class BotFunctions {
         _ordersInAdvance: ordersInAdvance,
         useOrderInAdvance,
         _side: side,
+        _fixedQuoteAmount: this.fixedQuoteAmount || undefined,
       },
       all,
       nosplice,

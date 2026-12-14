@@ -482,13 +482,13 @@ describe('Hedge Combined result on a real run (spec 017)', () => {
  */
 describe('Hedge Combined max drawdown % (spec 018)', () => {
   const dd = (
-    base: DCABacktestingResult,
+    r: DCABacktestingResult,
     usd: number,
     perc: number,
   ): DCABacktestingResult => ({
-    ...base,
+    ...r,
     financial: {
-      ...base.financial,
+      ...r.financial,
       maxDrawDown: usd,
       maxDrawDownUsd: usd,
       maxDrawDownPerc: perc,
