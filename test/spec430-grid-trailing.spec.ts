@@ -154,8 +154,11 @@ describe('spec 430 — planner', () => {
     })
   })
 
-  it('refuses futures, short and base-fixed grids', () => {
-    expect(gridTrailingIneligible({ futures: true })).to.be.a('string')
+  it('refuses spot short, COIN-M and base-fixed grids', () => {
+    expect(gridTrailingIneligible({ futures: true })).to.equal(null)
+    expect(gridTrailingIneligible({ futures: true, coinm: true })).to.be.a(
+      'string',
+    )
     expect(gridTrailingIneligible({ strategy: 'SHORT' })).to.be.a('string')
     expect(gridTrailingIneligible({ orderFixedIn: 'base' })).to.be.a('string')
     expect(

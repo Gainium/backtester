@@ -3,6 +3,7 @@ import BotFunctions from '../../helper/botFunctions'
 import {
   applyGridTrailingPlan,
   gridTrailingOn,
+  gridTrailingStopLossAfter,
   initGridTrailingState,
   planGridTrailing,
   type GridTrailingState,
@@ -1069,6 +1070,14 @@ export class Strategy implements StrategyInterface {
     const applied = applyGridTrailingPlan(this.settings, state, plan, bar.time)
     this.trailingState = applied.state
     if (plan.kind === 'stop') return
+    // Spec 433 §4.4: a futures price stop loss follows a one-direction move.
+    const sl = gridTrailingStopLossAfter(this.settings, plan)
+    if (sl !== null) {
+      this.settings.slLowPrice = this.math.round(
+        sl,
+        this.symbol.priceAssetPrecision,
+      )
+    }
     Object.assign(this.settings, applied.settings)
     this.botFunctions.sett = applied.settings
     this.memoryOrders.clear()
@@ -1078,6 +1087,13 @@ export class Strategy implements StrategyInterface {
       if (added) this.initialGrids.push({ ...added })
       const gap = prices[prices.length - 1]?.buy ?? plan.newTop
       this.createGrids(gap, BotOrderSideEnum.buy)
+    } else if (plan.kind === 'downShift') {
+      // Spec 433: futures shift down; price is below the new low, so every
+      // level sits above it. Same level count and budget, no new capital.
+      const added = prices[0]
+      if (added) this.initialGrids.unshift({ ...added })
+      const gap = prices[0]?.buy ?? plan.newLow
+      this.createGrids(gap, BotOrderSideEnum.sell)
     } else {
       const added = prices[0]
       if (added) this.initialGrids.unshift({ ...added })
@@ -1728,6 +1744,7 @@ export class Strategy implements StrategyInterface {
         ? {
             trailing: {
               movesUp: this.trailingState.movesUp,
+              movesDown: this.trailingState.movesDown ?? 0,
               levelsAddedDown: this.trailingState.levelsAddedDown,
               extraQuote: this.trailingState.extraQuote,
               moves: this.trailingState.history,
