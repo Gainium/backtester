@@ -5,6 +5,13 @@ All notable changes to the Gainium Backtester library will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.37.1] - 2026-12-16
+
+### Fixed
+
+- DCA and combo backtests measure the max equity drawdown on every bar instead of only the points drawn on the equity chart, so a dip between two chart points is no longer missed
+- Hedge backtests measure the Combined max equity drawdown on both legs' equity at every bar instead of only the points drawn on the equity charts
+
 ## [1.37.0] - 2026-12-14
 
 ### Added
