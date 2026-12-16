@@ -5597,9 +5597,23 @@ export abstract class Strategy implements StrategyInterface {
     this.closeAllDeals(b, true, false, true)
   }
 
-  closeAllDeals(b: FullBar, sl = false, ignoreTp = false, stop = false) {
+  /**
+   * Closes the pair's open deals at `b.open`. `enteredAfterOpen` (spec 021):
+   * deals that entered later in bar `b` than its open (an ASAP/timer base
+   * order fills at the bar close); they are left open, a close at `b.open`
+   * would exit them at a price from before their entry.
+   */
+  closeAllDeals(
+    b: FullBar,
+    sl = false,
+    ignoreTp = false,
+    stop = false,
+    enteredAfterOpen?: ReadonlySet<string>,
+  ) {
     const allDeals = Strategy.getDeals('open', b.symbol).filter(
-      (d) => (!stop && this.checkMinTp(b.open, d, sl ? 'sl' : 'tp')) || stop,
+      (d) =>
+        !enteredAfterOpen?.has(d.id) &&
+        ((!stop && this.checkMinTp(b.open, d, sl ? 'sl' : 'tp')) || stop),
     )
     const approveDealClose = Strategy.hooks?.approveDealClose
     for (const d of allDeals) {

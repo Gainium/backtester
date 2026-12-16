@@ -1397,6 +1397,14 @@ class TIStrategy extends Strategy implements StrategyInterface {
 
   private checkIndicators(nextBar: FullBar) {
     this.updateSessionIndicatorStatus(nextBar)
+    // spec 021: deals already entered in this bar were opened by the start
+    // strategy that ran before this one (ASAP/timer fill at the bar close),
+    // after the bar open the close signals below act at
+    const enteredAfterOpen = new Set(
+      Strategy.getDeals('open', nextBar.symbol)
+        .filter((d) => d.startTime >= nextBar.time)
+        .map((d) => d.id),
+    )
 
     const startIndicators = Strategy.indicators.filter(
       (si) => si.settings.indicatorAction === IndicatorAction.startDeal,
@@ -2556,6 +2564,7 @@ class TIStrategy extends Strategy implements StrategyInterface {
               _i.type === IndicatorEnum.unpnl &&
               _i.section === IndicatorSection.sl,
           ).length,
+          enteredAfterOpen,
         )
 
         Strategy.indicators = Strategy.indicators.map((i) => {
@@ -2708,14 +2717,20 @@ class TIStrategy extends Strategy implements StrategyInterface {
               : /*  lowestBar?.low ?? */ nextBar.low,
           symbol: nextBar.symbol,
         })
-        this.closeAllDeals({
-          open: /* lowestBar?.open ?? */ nextBar.open,
-          time: nextBar.time,
-          high: /*  lowestBar?.open ??  */ nextBar.high,
-          low: /*  lowestBar?.low ?? */ nextBar.low,
-          close: /* lowestBar?.close ??  */ nextBar.close,
-          symbol: nextBar.symbol,
-        })
+        this.closeAllDeals(
+          {
+            open: /* lowestBar?.open ?? */ nextBar.open,
+            time: nextBar.time,
+            high: /*  lowestBar?.open ??  */ nextBar.high,
+            low: /*  lowestBar?.low ?? */ nextBar.low,
+            close: /* lowestBar?.close ??  */ nextBar.close,
+            symbol: nextBar.symbol,
+          },
+          false,
+          false,
+          false,
+          enteredAfterOpen,
+        )
 
         Strategy.indicators = Strategy.indicators.map((i) => {
           if (closeDealTpStatus.map((ai) => ai.id).includes(i.id)) {
