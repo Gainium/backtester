@@ -461,17 +461,35 @@ describe('Hedge Combined result on a real run (spec 017)', () => {
     )
     expect(h.financial.maxDrawDownEquityUsd).to.be.a('number')
     expect(h.financial.maxDrawDownEquityUsd).to.be.at.most(0)
-    // parity: the curve DD of one leg alone equals that leg's own figure
+    // a leg's own figure reads every bar (spec 019), its curve only the
+    // sampled points, so the curve DD of one leg alone never exceeds it
     const helper = (
       bt as unknown as {
         curveDrawdown: (c: { x: number; y: number }[]) => number
       }
     ).curveDrawdown
     for (const legResult of [l, s]) {
-      expect(-helper.call(bt, legResult.portfolio!)).to.be.closeTo(
-        legResult.financial.maxDrawDownEquityUsd!,
-        0.0100001,
+      expect(-helper.call(bt, legResult.portfolio!)).to.be.at.least(
+        legResult.financial.maxDrawDownEquityUsd! - 0.0100001,
       )
+    }
+    // parity (spec 020): the per-bar series the Combined figure is folded
+    // from gives, for one leg alone, exactly that leg's own figure
+    const inner = bt as unknown as {
+      equitySeries: Record<'long' | 'short', { x: number[]; y: number[] }>
+      combinedEquityDrawdown: (
+        a: { x: number[]; y: number[] },
+        b: { x: number[]; y: number[] },
+      ) => number
+    }
+    const none = { x: [], y: [] }
+    for (const [k, legResult] of [
+      ['long', l],
+      ['short', s],
+    ] as const) {
+      expect(
+        -inner.combinedEquityDrawdown.call(bt, inner.equitySeries[k], none),
+      ).to.be.closeTo(legResult.financial.maxDrawDownEquityUsd!, 0.0100001)
     }
   })
 })

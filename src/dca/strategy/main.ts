@@ -430,6 +430,21 @@ export abstract class Strategy implements StrategyInterface {
     StrategyContextManager.getActiveContext().seriesWin = value
   }
 
+  static get equityBarKey(): string {
+    return StrategyContextManager.getActiveContext().equityBarKey
+  }
+  static set equityBarKey(value: string) {
+    StrategyContextManager.getActiveContext().equityBarKey = value
+  }
+
+  static get equityTrack() {
+    return StrategyContextManager.getActiveContext().equityTrack
+  }
+
+  static get equitySink() {
+    return StrategyContextManager.getActiveContext().equitySink
+  }
+
   static get seriesLossE() {
     return StrategyContextManager.getActiveContext().seriesLossE
   }
@@ -6080,6 +6095,19 @@ export abstract class Strategy implements StrategyInterface {
       return
     }
     Strategy.portfolioTimes.add(key)
+    const { value, shared } = this.portfolioValue(_price, symbol)
+    return this.replacePortfolioValue(time, value, shared)
+  }
+
+  /**
+   * The pair's bar-close equity in USD (wallet + open deals' unrealized PnL)
+   * and the part of it shared with the other pairs (the common wallet asset),
+   * which a second pair at the same time must not count again.
+   */
+  private portfolioValue(
+    _price: number,
+    symbol: string,
+  ): { value: number; shared: number } {
     const openDeal = Strategy.getDeals('open', symbol)
     const fullSymbol = this.symbols.get(symbol)
     const baseBalance =
@@ -6100,7 +6128,7 @@ export abstract class Strategy implements StrategyInterface {
         ? quoteUsd
         : baseUsd
     if (!openDeal.length) {
-      return this.replacePortfolioValue(time, balanceUsd, shared)
+      return { value: balanceUsd, shared }
     }
     // futures too: the per-symbol position's entry is a blend that drifts from
     // the open deals' own entries as other deals close, and it must not be
@@ -6171,47 +6199,57 @@ export abstract class Strategy implements StrategyInterface {
     if (isNaN(value)) {
       value = 0
     }
-    return this.replacePortfolioValue(
-      time,
-      this.math.round(value + balanceUsd),
-      shared,
-    )
+    return { value: this.math.round(value + balanceUsd), shared }
   }
 
-  private checkEquityDrawdown() {
-    const array = Array.from(Strategy.portfolio, (v) => ({ x: v[0], y: v[1] }))
-    const last = array[Strategy.portfolio.size - 1]
-    const secondToLast = array[Strategy.portfolio.size - 2]
-    if (!last) {
+  /**
+   * spec 019 — adds the pair's bar-close equity to the equity of its bar's
+   * open time, valued exactly as the chart point (`checkPortfolio`) is, on
+   * every lowest-interval bar. A new open time folds the previous one, whose
+   * pairs are then all summed, into the max equity drawdown.
+   */
+  private trackEquity(time: number, price: number, symbol: string) {
+    const track = Strategy.equityTrack
+    if (track.time !== time) {
+      this.foldEquityDrawdown()
+      track.time = time
+      track.value = 0
+      track.symbols.clear()
+    }
+    if (track.symbols.has(symbol)) {
       return
     }
-    if (!secondToLast) {
-      return (Strategy.seriesLossE = {
-        valueUsd: 0,
-        minUsd: last.y,
-        maxUsd: last.y,
-        perc: 0,
-      })
-    }
-    if (last.y === secondToLast.y) {
+    const { value, shared } = this.portfolioValue(price, symbol)
+    // the same sum as replacePortfolioValue: the first pair brings the wallet
+    track.value = track.symbols.size ? track.value + value - shared : value
+    track.symbols.add(symbol)
+  }
+
+  /** folds the pending open time's equity into `seriesLossE` (peak → trough) */
+  private foldEquityDrawdown() {
+    const track = Strategy.equityTrack
+    if (!track.symbols.size) {
       return
     }
-    if (last.y > Strategy.seriesLossE.maxUsd) {
-      return (Strategy.seriesLossE = {
+    const y = track.value
+    track.symbols.clear()
+    Strategy.equitySink?.(track.time, y)
+    if (!track.started) {
+      track.started = true
+      Strategy.seriesLossE = { valueUsd: 0, minUsd: y, maxUsd: y, perc: 0 }
+      return
+    }
+    if (y > Strategy.seriesLossE.maxUsd) {
+      Strategy.seriesLossE = { ...Strategy.seriesLossE, minUsd: y, maxUsd: y }
+      return
+    }
+    const tempValue = Strategy.seriesLossE.maxUsd - y
+    if (tempValue > Strategy.seriesLossE.valueUsd) {
+      Strategy.seriesLossE = {
         ...Strategy.seriesLossE,
-        minUsd: last.y,
-        maxUsd: last.y,
-      })
-    }
-    if (last.y < Strategy.seriesLossE.maxUsd) {
-      const tempValue = Strategy.seriesLossE.maxUsd - last.y
-      if (tempValue > Strategy.seriesLossE.valueUsd) {
-        Strategy.seriesLossE = {
-          ...Strategy.seriesLossE,
-          valueUsd: tempValue,
-          minUsd: last.y,
-          perc: tempValue / Strategy.seriesLossE.maxUsd,
-        }
+        valueUsd: tempValue,
+        minUsd: y,
+        perc: tempValue / Strategy.seriesLossE.maxUsd,
       }
     }
   }
@@ -6265,7 +6303,11 @@ export abstract class Strategy implements StrategyInterface {
     }
     if (checkPortfolio) {
       this.checkPortfolio(b.time, b.close, b.symbol)
-      this.checkEquityDrawdown()
+    }
+    // spec 019: the drawdown sees every lowest-interval bar, the chart ~100
+    if (Strategy.equityBarKey === key) {
+      Strategy.equityBarKey = ''
+      this.trackEquity(b.time, b.close, b.symbol)
     }
     for (let d of Strategy.getDeals('open', b.symbol)) {
       d = cloneDealForProcessing(d)
@@ -7411,6 +7453,8 @@ export abstract class Strategy implements StrategyInterface {
     loadingTime: number,
     processingTime: number,
   ): DCABacktestingResult {
+    // spec 019: the last open time of the test counts toward the drawdown
+    this.foldEquityDrawdown()
     this.gridsOnPrice = new Map()
     this.pricesCache = new Map()
     const startResultProcessing = new Date().getTime()

@@ -74,6 +74,26 @@ export class StrategyContext {
   public sourceDataMap: Map<ExchangeIntervals, Map<string, FullBar[]>> =
     new Map()
   public portfolio: Map<number, number> = new Map()
+  /**
+   * spec 019 — bar-close equity of every lowest-interval bar, for the max
+   * equity drawdown (the `portfolio` chart above keeps only ~100 points).
+   * `equityBarKey` is the `${symbol}-${time}` of the lowest-interval bar being
+   * processed; the open time's equity is summed over its pairs and folded
+   * into `seriesLossE` when the next time starts, so only one time is held.
+   */
+  public equityBarKey = ''
+  public equityTrack = {
+    time: -1,
+    value: 0,
+    symbols: new Set<string>(),
+    started: false,
+  }
+  /**
+   * spec 020 — receives each folded open time's equity (time, USD). A hedge
+   * sets it on each leg's context to sum the legs per bar for the Combined
+   * drawdown. Unset (the default) for every other backtest.
+   */
+  public equitySink?: (time: number, equity: number) => void
   public indicatorEvents: IndicatorsEvents[] = []
   public indicators: Indicator[] = []
 
@@ -206,6 +226,14 @@ export class StrategyContext {
     this.data = []
     this.portfolio.clear()
     this.portfolioTimes.clear()
+    this.equityBarKey = ''
+    this.equityTrack = {
+      time: -1,
+      value: 0,
+      symbols: new Set<string>(),
+      started: false,
+    }
+    this.equitySink = undefined
     this.candleTimes.clear()
     this.indicatorEvents = []
     this.workingShift = []
