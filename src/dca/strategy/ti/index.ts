@@ -1395,6 +1395,83 @@ class TIStrategy extends Strategy implements StrategyInterface {
     })
   }
 
+  /**
+   * The stop-bot indicator signal for `nextBar`'s pair: the stop indicators
+   * whose status is on at the bar, and whether their groups combine to a
+   * stop. The status was set at an earlier bar, so the signal is known
+   * before anything happens in this bar.
+   */
+  private stopBotSignal(nextBar: FullBar): {
+    active: Indicator[]
+    fire: boolean
+  } {
+    const stopBot = [...Strategy.indicators].filter(
+      (i) =>
+        i.settings.indicatorAction === IndicatorAction.stopBot &&
+        !i.ignore &&
+        i.symbol === nextBar.symbol,
+    )
+    const active = stopBot.filter(
+      (i) =>
+        i.status.status &&
+        i.status.statusSince <= nextBar.time &&
+        i.status.statusTo >= nextBar.time,
+    )
+    const stopBotGroups = this.indicatorGroupsToUse.filter(
+      (ig) => ig.action === IndicatorAction.stopBot,
+    )
+    const stopBotGroupsStatus = !stopBot.length
+      ? []
+      : stopBotGroups.map((ig) => {
+          const findAll = stopBot.filter((i) => i.groupId === ig.id)
+          const findAllStatus = active.filter((i) => i.groupId === ig.id)
+          return !!(ig.logic === IndicatorsLogicEnum.or
+            ? findAllStatus.length > 0
+            : findAll.length && findAll.length === findAllStatus.length)
+        })
+    const fire = !!(
+      combineIndicatorGroups(
+        stopBotGroups,
+        stopBotGroupsStatus,
+        this.settings.stopBotLogic,
+      ) && stopBotGroupsStatus.length
+    )
+    return { active, fire }
+  }
+
+  /**
+   * Spec 022: the start strategies run before this one in a bar (ASAP fills
+   * at the bar close, timer at the open). When the stop-bot signal for this
+   * bar is on, the stop in `checkIndicators` closes the pair's deals at the
+   * bar open and blocks new ones. Mark the pair before they run, so they do
+   * not open a deal that the stop would close at a price from before its
+   * entry. The gates mirror `processBar`, which runs the stop.
+   */
+  public beforeBar(bar: FullBar, interval?: ExchangeIntervals): void {
+    Strategy.stopPendingSymbol = undefined
+    if (this.settings.startCondition === StartConditionEnum.ti) {
+      return
+    }
+    let isProcess = bar.time >= Strategy.start
+    if (Strategy.useFile) {
+      isProcess = isProcess && interval === Strategy.lowestInterval
+    }
+    if (
+      !isProcess ||
+      !(this.nextAction || Strategy.useFile) ||
+      Strategy.status !== 'open' ||
+      Strategy.preventOpen
+    ) {
+      return
+    }
+    // both are repeated by processBar for this bar and give the same result
+    this.checkStatuses(bar.time)
+    this.updateSessionIndicatorStatus(bar)
+    if (this.stopBotSignal(bar).fire) {
+      Strategy.stopPendingSymbol = bar.symbol
+    }
+  }
+
   private checkIndicators(nextBar: FullBar) {
     this.updateSessionIndicatorStatus(nextBar)
     // spec 021: deals already entered in this bar were opened by the start
@@ -2483,12 +2560,6 @@ class TIStrategy extends Strategy implements StrategyInterface {
           !i.ignore &&
           i.symbol === nextBar.symbol,
       )
-      const stopBot = [...Strategy.indicators].filter(
-        (i) =>
-          i.settings.indicatorAction === IndicatorAction.stopBot &&
-          !i.ignore &&
-          i.symbol === nextBar.symbol,
-      )
       const startBot = [...Strategy.indicators].filter(
         (i) =>
           i.settings.indicatorAction === IndicatorAction.startBot &&
@@ -2508,7 +2579,9 @@ class TIStrategy extends Strategy implements StrategyInterface {
       const closeDealSlStatus = closeDealSl.filter(filterFn)
       const closeDealTpStatus = closeDealTp.filter(filterFn)
       const startDealStatus = startDeal.filter(filterFn)
-      const stopBotStatus = stopBot.filter(filterFn)
+      // spec 022: the same predicate gates the start strategies before the bar
+      const { active: stopBotStatus, fire: stopBotFire } =
+        this.stopBotSignal(nextBar)
       const startBotStatus = startBot.filter(filterFn)
       const startDcaStatus = startDca.filter(filterFn)
       const closeDealSlGroups = this.indicatorGroupsToUse.filter(
@@ -2585,30 +2658,9 @@ class TIStrategy extends Strategy implements StrategyInterface {
           return i
         })
       }
-      const stopBotGroups = this.indicatorGroupsToUse.filter(
-        (ig) => ig.action === IndicatorAction.stopBot,
-      )
-      const stopBotGroupsStatus = !stopBot.length
-        ? []
-        : stopBotGroups.map((ig) => {
-            const findAll = stopBot.filter((i) => i.groupId === ig.id)
-            const findAllStatus = stopBotStatus.filter(
-              (i) => i.groupId === ig.id,
-            )
-            return !!(ig.logic === IndicatorsLogicEnum.or
-              ? findAllStatus.length > 0
-              : findAll.length && findAll.length === findAllStatus.length)
-          })
-      if (
-        combineIndicatorGroups(
-          stopBotGroups,
-          stopBotGroupsStatus,
-          this.settings.stopBotLogic,
-        ) &&
-        stopBotGroupsStatus.length &&
-        Strategy.status === 'open' &&
-        !Strategy.preventOpen
-      ) {
+      // the stop acts here: from now on preventOpen holds the pair
+      Strategy.stopPendingSymbol = undefined
+      if (stopBotFire && Strategy.status === 'open' && !Strategy.preventOpen) {
         this.stopByIndicator({
           open: /* lowestBar?.open ?? */ nextBar.open,
           time: nextBar.time,

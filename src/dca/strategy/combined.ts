@@ -269,6 +269,11 @@ class CombinedStrategy extends Strategy implements StrategyInterface {
         this.i++
       }
     }
+    // spec 022: a stop-bot signal for this bar is known before the start
+    // strategies run
+    for (const s of this.strategies) {
+      s.beforeBar?.(b, interval)
+    }
     for (const s of this.strategies) {
       if (this._stop) {
         return

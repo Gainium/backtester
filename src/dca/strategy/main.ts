@@ -247,6 +247,8 @@ export interface StrategyInterface {
   ): Promise<void>
   preTest(): Promise<void>
   startWorkingShift(start: number): void
+  /** spec 022: runs for every strategy of a bar before any processBar */
+  beforeBar?(bar: FullBar, interval?: ExchangeIntervals): void
   processBar(
     checkPortfolio: boolean,
     bar: FullBar,
@@ -781,6 +783,13 @@ export abstract class Strategy implements StrategyInterface {
   }
   static set preventOpen(value: boolean) {
     StrategyContextManager.getActiveContext().preventOpen = value
+  }
+
+  static get stopPendingSymbol(): string | undefined {
+    return StrategyContextManager.getActiveContext().stopPendingSymbol
+  }
+  static set stopPendingSymbol(value: string | undefined) {
+    StrategyContextManager.getActiveContext().stopPendingSymbol = value
   }
 
   static get status(): 'open' | 'closed' | 'monitoring' {
@@ -2804,7 +2813,11 @@ export abstract class Strategy implements StrategyInterface {
     if (!onlyReturn) {
       this.checkStartStopPrice(price, high, low)
     }
-    if (!onlyReturn && Strategy.preventOpen) {
+    // spec 022: the stop-bot signal for this bar stops the pair at its open
+    if (
+      !onlyReturn &&
+      (Strategy.preventOpen || Strategy.stopPendingSymbol === s)
+    ) {
       return cbIfNotOpened && cbIfNotOpened()
     }
     if (!this.checkCloseAfterX()) {

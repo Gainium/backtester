@@ -44,6 +44,8 @@ export class StrategyContext {
   public combo = false
   public rangeStatus = false
   public preventOpen = false
+  /** spec 022: the pair whose stop-bot signal is on for the current bar */
+  public stopPendingSymbol?: string
   public trades?: boolean
   public useFile?: boolean
   public fullResult?: boolean
