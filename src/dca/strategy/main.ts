@@ -274,6 +274,7 @@ export interface StrategyInterface {
     checkPortfolio: boolean,
     b: FullBar,
     cbClose?: (price: number) => void,
+    notInBar?: ReadonlySet<string>,
   ): void
   checkInRange(symbol: string, price: number, time: number): boolean
   returnResult(
@@ -6281,10 +6282,16 @@ export abstract class Strategy implements StrategyInterface {
     }
   }
 
+  /**
+   * `notInBar` (spec 023): ids of deals that entered at `b`'s close in this
+   * bar. Every price of `b` traded before their entry, so they are left out
+   * of the TP/SL/DCA walk of `b` and first checked on the next bar.
+   */
   public async checkDeals(
     checkPortfolio: boolean,
     b: FullBar,
     cbClose?: (price: number) => void,
+    notInBar?: ReadonlySet<string>,
   ) {
     if (this._stop) {
       return
@@ -6337,6 +6344,9 @@ export abstract class Strategy implements StrategyInterface {
       this.trackEquity(b.time, b.close, b.symbol)
     }
     for (let d of Strategy.getDeals('open', b.symbol)) {
+      if (notInBar?.has(d.id)) {
+        continue
+      }
       d = cloneDealForProcessing(d)
       let tpOrder: FullGrid | undefined
       tpOrder = this.checkCloseTimer(d, b)

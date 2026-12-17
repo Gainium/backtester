@@ -1267,20 +1267,39 @@ class TIStrategy extends Strategy implements StrategyInterface {
       return
     }
 
+    // spec 023: the start strategy ran before this one and may have opened a
+    // deal at this bar's close (ASAP). Every price of the bar traded before
+    // that entry, so the deal is first checked on the next bar, as a live
+    // bot would. Taken before this strategy opens anything itself, so its
+    // own opens (indicator start, the reopen below) are checked as before.
+    const enteredAtClose =
+      this.settings.startCondition === StartConditionEnum.asap
+        ? new Set(
+            Strategy.getDeals('open', bar.symbol)
+              .filter((d) => d.startTime >= bar.time)
+              .map((d) => d.id),
+          )
+        : undefined
+
     if (this.nextAction || Strategy.useFile) {
       this.checkIndicators(bar)
     }
 
     this.nextAction = hasLowest || hasRest
 
-    await this.checkDeals(checkPortfolio, bar, (price: number) => {
-      if (this.settings.startCondition === StartConditionEnum.asap) {
-        this.openDeal(price, bar.time, bar.high, bar.low, bar.symbol)
-        if (Strategy.combo) {
-          this.checkDeals(false, bar)
+    await this.checkDeals(
+      checkPortfolio,
+      bar,
+      (price: number) => {
+        if (this.settings.startCondition === StartConditionEnum.asap) {
+          this.openDeal(price, bar.time, bar.high, bar.low, bar.symbol)
+          if (Strategy.combo) {
+            this.checkDeals(false, bar)
+          }
         }
-      }
-    })
+      },
+      enteredAtClose,
+    )
   }
 
   /**
