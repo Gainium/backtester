@@ -5,6 +5,12 @@ All notable changes to the Gainium Backtester library will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.37.5] - 2026-12-17
+
+### Fixed
+
+- Backtests: with an ASAP start, a deal opened at a candle's close is no longer checked against that same candle by the ASAP start itself (the first candle, and an extra deal opened while another is open); its first take-profit, stop-loss and DCA check is on the next candle.
+
 ## [1.37.4] - 2026-12-17
 
 ### Fixed
