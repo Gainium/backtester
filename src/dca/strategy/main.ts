@@ -61,7 +61,12 @@ import {
 import { friendlyTime } from '../../helper/timeFunctions'
 import { dealStatsOf } from '../../helper/dealStats'
 import { MathHelper } from '../../helper/math'
-import findUSDRate from '../../helper/price'
+import findUSDRate, {
+  findUSDRateBy,
+  memoPriceLookup,
+  priceLookupWith,
+  type PriceLookup,
+} from '../../helper/price'
 import type { Indicator } from './ti/index'
 import type {
   IndicatorSourceBars,
@@ -310,6 +315,28 @@ const fundsWarning =
   'The bot used more funds than allocated, this might not be accurate in live trading. Please check your settings.'
 
 const maxDealsPerResult = 50 * 1000
+
+const otherPricesCache = new WeakMap<Prices, Map<string, PriceLookup>>()
+
+/**
+ * The price list without `symbol`, as a memoized lookup. `getUsdRate` runs on
+ * every lowest-interval bar (spec 019 values the portfolio there), and a fresh
+ * scan of the whole list each time made 1m backtests scale with its length.
+ * Cached per list, so the cache never outlives it.
+ */
+const otherPricesOf = (prices: Prices, symbol: string): PriceLookup => {
+  let bySymbol = otherPricesCache.get(prices)
+  if (!bySymbol) {
+    bySymbol = new Map()
+    otherPricesCache.set(prices, bySymbol)
+  }
+  let lookup = bySymbol.get(symbol)
+  if (!lookup) {
+    lookup = memoPriceLookup(prices.filter((p) => p.symbol !== symbol))
+    bySymbol.set(symbol, lookup)
+  }
+  return lookup
+}
 
 export abstract class Strategy implements StrategyInterface {
   // Context-based static properties using getters/setters
@@ -3537,19 +3564,19 @@ export abstract class Strategy implements StrategyInterface {
     if (!s) {
       return 1
     }
-    const others = this.prices.filter((p) => p.symbol !== symbol)
+    const others = otherPricesOf(this.prices, symbol)
     const base = type === 'base' || (type === undefined && this.profitBase)
     // findUSDRate tries BASE/USDT before BASE/<quote>, so off a USDT quote it
     // would take the live BASE/USDT price over this pair's own price at the
     // bar. The quote's rate is read without this pair: with it, a quote that
     // has no USDT pair is crossed through it back to the live BASE/USDT price.
     if (base && s.quoteAsset.name !== 'USDT') {
-      return price * findUSDRate(s.quoteAsset.name, others)
+      return price * findUSDRateBy(s.quoteAsset.name, others)
     }
-    return findUSDRate(base ? s.baseAsset.name : s.quoteAsset.name, [
-      { symbol, price },
-      ...others,
-    ])
+    return findUSDRateBy(
+      base ? s.baseAsset.name : s.quoteAsset.name,
+      priceLookupWith({ symbol, price }, others),
+    )
   }
 
   private updateDealVolume(deal: Deal /* , bar: FullBar */) {
