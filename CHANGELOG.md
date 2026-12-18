@@ -5,6 +5,12 @@ All notable changes to the Gainium Backtester library will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.37.7] - 2026-12-18
+
+### Fixed
+
+- DCA backtest monthly and yearly rows now count wins and losses the same way as the summary and per-pair stats. A deal that closed with a gain of under half a cent was a win in the summary and a loss in the periodic rows
+
 ## [1.37.6] - 2026-12-18
 
 ### Fixed

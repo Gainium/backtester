@@ -1,6 +1,6 @@
 {
   "name": "@gainium/backtester",
-  "version": "1.37.6",
+  "version": "1.37.7",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
