@@ -20,6 +20,7 @@ import {
   closedOutcomesNewestFirst,
   hasConsecutiveStreak,
 } from '../../helper/consecutiveStreak'
+import { isWinningDeal } from '../../helper/dealOutcome'
 import DCABotFunctions from '../../helper/dcaBotFunctions'
 import ComboBotFunctions from '../../helper/comboBotFunctions'
 import {
@@ -7621,10 +7622,10 @@ export abstract class Strategy implements StrategyInterface {
     const openedDeals = allDeals.filter((d) => d.status === 'open')
     const workingDays = this.math.round(workingTime / (24 * 60 * 60 * 1000), 4)
     const profitDeals = allDeals.filter(
-      (d) => d.profit.perc > 0 && d.status === 'closed',
+      (d) => isWinningDeal(d) && d.status === 'closed',
     )
     const lossDeals = allDeals.filter(
-      (d) => d.profit.perc <= 0 && d.status === 'closed',
+      (d) => !isWinningDeal(d) && d.status === 'closed',
     )
     const profitDuration = profitDeals.reduce(
       (acc, d) => (acc += d.duration),
@@ -7979,10 +7980,10 @@ export abstract class Strategy implements StrategyInterface {
               this.getRate() *
               Math.max(1, +(this.settings.maxDealsPerPair ?? '1'))
         const profitDealsStats = deals.filter(
-          (d) => d.profit.total > 0 && d.status === 'closed',
+          (d) => isWinningDeal(d) && d.status === 'closed',
         )
         const lossDealsStats = deals.filter(
-          (d) => d.profit.total <= 0 && d.status === 'closed',
+          (d) => !isWinningDeal(d) && d.status === 'closed',
         )
         const closedDealsStats = deals.filter(
           (d) => d.status === 'closed',
@@ -8097,8 +8098,8 @@ export abstract class Strategy implements StrategyInterface {
           drawdown,
           runup,
           deals: {
-            profit: monthlyDeals.filter((d) => d.profit.totalUsd > 0).length,
-            loss: monthlyDeals.filter((d) => d.profit.totalUsd <= 0).length,
+            profit: monthlyDeals.filter(isWinningDeal).length,
+            loss: monthlyDeals.filter((d) => !isWinningDeal(d)).length,
           },
         })
       }
@@ -8141,8 +8142,8 @@ export abstract class Strategy implements StrategyInterface {
           drawdown,
           runup,
           deals: {
-            profit: yearlyDeals.filter((d) => d.profit.totalUsd > 0).length,
-            loss: yearlyDeals.filter((d) => d.profit.totalUsd <= 0).length,
+            profit: yearlyDeals.filter(isWinningDeal).length,
+            loss: yearlyDeals.filter((d) => !isWinningDeal(d)).length,
           },
         })
       }
