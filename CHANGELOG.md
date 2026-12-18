@@ -5,6 +5,12 @@ All notable changes to the Gainium Backtester library will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.37.6] - 2026-12-18
+
+### Fixed
+
+- Backtests on short intervals no longer slow down with the size of the exchange price list: USD rates are looked up once per pair instead of on every bar
+
 ## [1.37.5] - 2026-12-17
 
 ### Fixed
