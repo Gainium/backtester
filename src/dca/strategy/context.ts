@@ -126,6 +126,8 @@ export class StrategyContext {
   // Financial tracking
   public profits: Profit[] = []
   public totalProfit = 0
+  /** The part of `totalProfit` taken in the pair's other currency. */
+  public totalProfitOther = 0
   public totalProfitUsd = 0
   public totalProfitPerSymbol: Map<string, number> = new Map()
   public totalProfitUsdPerSymbol: Map<string, number> = new Map()
@@ -254,6 +256,7 @@ export class StrategyContext {
     this.lastClosedDealByTriggerPerSymbol.clear()
     this.lastPricesPerSymbol.clear()
     this.totalProfit = 0
+    this.totalProfitOther = 0
     this.totalProfitUsd = 0
     this.totalProfitPerSymbol.clear()
     this.totalProfitUsdPerSymbol.clear()

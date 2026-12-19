@@ -1,3 +1,4 @@
+import { activeProfitSplit, profitSplitKeep } from '../../helper/profitSplit'
 import { startDcaLevelAnchors } from './ti/levels'
 import { groupStandsAlone } from './ti/groupLogic'
 import { v4 } from 'uuid'
@@ -530,6 +531,13 @@ export abstract class Strategy implements StrategyInterface {
   }
   static set totalProfit(value: number) {
     StrategyContextManager.getActiveContext().totalProfit = value
+  }
+
+  static get totalProfitOther(): number {
+    return StrategyContextManager.getActiveContext().totalProfitOther
+  }
+  static set totalProfitOther(value: number) {
+    StrategyContextManager.getActiveContext().totalProfitOther = value
   }
 
   static get totalProfitPerSymbol(): Map<string, number> {
@@ -2583,7 +2591,11 @@ export abstract class Strategy implements StrategyInterface {
       const u = this.getUsage(d).current
       held += this.long ? u.quote : u.base
     }
-    return row.amount + (profitInAsset ? Strategy.totalProfit : 0) - held
+    return (
+      row.amount +
+      (profitInAsset ? Strategy.totalProfit - Strategy.totalProfitOther : 0) -
+      held
+    )
   }
 
   /** budget cap: what an order takes from the budget */
@@ -2610,12 +2622,14 @@ export abstract class Strategy implements StrategyInterface {
         : symbol.baseAsset.name
     const balanceAsset = (this.balances ?? []).find((b) => b.asset === asset)
     const balanceItem = +(balanceAsset?.free ?? '0')
-    const fullBalance = balanceItem + Strategy.totalProfit
+    // profit taken in the pair's other currency does not fund new deals
+    const ownProfit = Strategy.totalProfit - Strategy.totalProfitOther
+    const fullBalance = balanceItem + ownProfit
     const free = this.futures
       ? fullBalance
       : this.long
-        ? balanceItem + Strategy.totalProfit * (this.profitBase ? 0 : 1)
-        : balanceItem + Strategy.totalProfit * (this.profitBase ? 1 : 0)
+        ? balanceItem + ownProfit * (this.profitBase ? 0 : 1)
+        : balanceItem + ownProfit * (this.profitBase ? 1 : 0)
     const balance = {
       asset,
       free: `${free}`,
@@ -2722,7 +2736,12 @@ export abstract class Strategy implements StrategyInterface {
       return null
     } */
 
-    const profit = Strategy.totalProfit
+    // only the share in the traded currency is reinvested; a loss is whole
+    const total = Strategy.totalProfit
+    const profit =
+      total > 0
+        ? Math.max(0, Math.min(total, total - Strategy.totalProfitOther))
+        : total
 
     if (
       (profit > 0 && !this.settings.useReinvest) ||
@@ -5539,6 +5558,10 @@ export abstract class Strategy implements StrategyInterface {
       if (Strategy.combo && this.profitBase) {
         slOrder = this.getTP(d, slOrder.price, false, true)[0]
       }
+      if (this.profitSplit) {
+        // sized at the price it closes at, as the live engine does
+        slOrder.qty = this.splitCloseQty(d, slOrder.price)
+      }
       this.updatePositionWithOrder(slOrder, b.symbol)
       if (stopLoss) {
         this.stopLossCloses.add(slOrder)
@@ -5776,7 +5799,21 @@ export abstract class Strategy implements StrategyInterface {
     let balance = Strategy.balanceForProfit
     const initialBalance = Strategy.initialBalance
     if (profit) {
-      Strategy.balance.set(key, (Strategy.balance.get(key) ?? 0) + profit.total)
+      const other = this.profitInOther(d, profit.total)
+      Strategy.balance.set(
+        key,
+        (Strategy.balance.get(key) ?? 0) + profit.total - other.value,
+      )
+      if (other.value !== 0) {
+        const otherKey = this.profitBase
+          ? d.symbol.quoteAsset.name
+          : d.symbol.baseAsset.name
+        Strategy.balance.set(
+          otherKey,
+          (Strategy.balance.get(otherKey) ?? 0) + other.amount,
+        )
+        Strategy.totalProfitOther += other.value
+      }
       Strategy.balanceForProfit += profit.total
       balance = Strategy.balanceForProfit
       Strategy.balanceUsd += profit.totalUsd
@@ -6247,8 +6284,9 @@ export abstract class Strategy implements StrategyInterface {
                 ((qty * tpPrice - quote) / tpPrice) * (this.long ? 1 : -1)
               : qty * tpPrice -
                 quote +
-                (qty - base) * tpPrice * (this.long ? 1 : -1)) *
-            (this.long ? 1 : -1)) -
+                (this.profitSplit ? base - qty : qty - base) *
+                  tpPrice *
+                  (this.long ? 1 : -1)) * (this.long ? 1 : -1)) -
         commission
       value += unPnl * rate
     }
@@ -6636,6 +6674,73 @@ export abstract class Strategy implements StrategyInterface {
     return d
   }
 
+  /** Percent of each deal's net profit kept in base, or undefined. */
+  private get profitSplit(): number | undefined {
+    if (!this.settings.profitSplitBase || Strategy.combo) {
+      return
+    }
+    return activeProfitSplit({ ...this.settings, futures: this.futures })
+  }
+
+  /** Coins that close the deal at `price`, with its base share of the profit. */
+  private splitCloseQty(deal: Deal, price: number): number {
+    const symbol = this.symbols.get(deal.symbol.pair)
+    const entries = deal.filledOrders.filter(
+      (o) =>
+        o.type && [DCAOrderTypeEnum.dca, DCAOrderTypeEnum.bo].includes(o.type),
+    )
+    const closes = deal.filledOrders.filter(
+      (o) =>
+        o.type && [DCAOrderTypeEnum.tp, DCAOrderTypeEnum.sl].includes(o.type),
+    )
+    const entryQty = entries.reduce((acc, o) => acc + o.qty, 0)
+    const full = entryQty - closes.reduce((acc, o) => acc + o.qty, 0)
+    if (!symbol || !this.profitSplit || !(entryQty > 0)) {
+      return full
+    }
+    const keep = profitSplitKeep({
+      long: this.long,
+      share: this.profitSplit,
+      entryQty,
+      avgPrice: entries.reduce((acc, o) => acc + o.qty * o.price, 0) / entryQty,
+      closes,
+      price,
+      fee: this.userFee,
+      step: +symbol.baseAsset.step,
+    })
+    return keep > 0
+      ? this.math.round(this.long ? full - keep : full + keep, 12)
+      : full
+  }
+
+  /**
+   * The part of a closed deal's profit taken in the pair's other currency:
+   * `amount` in that currency, `value` in the profit currency.
+   */
+  private profitInOther(deal: Deal, total: number) {
+    const none = { amount: 0, value: 0 }
+    const price = deal.closePrice ?? deal.lastPrice
+    if (!this.profitSplit || !(total > 0) || !(price > 0)) {
+      return none
+    }
+    const coins = deal.filledOrders.reduce((acc, o) => {
+      if (!o.type) return acc
+      if ([DCAOrderTypeEnum.dca, DCAOrderTypeEnum.bo].includes(o.type)) {
+        return acc + o.qty
+      }
+      return [DCAOrderTypeEnum.tp, DCAOrderTypeEnum.sl].includes(o.type)
+        ? acc - o.qty
+        : acc
+    }, 0)
+    if (this.long) {
+      return coins > 0
+        ? { amount: coins, value: Math.min(total, coins * price) }
+        : none
+    }
+    const value = Math.max(0, total + Math.min(0, coins))
+    return { amount: value * price, value }
+  }
+
   private getTP(
     deal: Deal,
     _price?: number,
@@ -6751,7 +6856,15 @@ export abstract class Strategy implements StrategyInterface {
     if (qty < 0 && Strategy.combo) {
       return [{ ...tpOrder, qty: 0 }]
     }
-    if (this.profitBase) {
+    if (this.profitSplit) {
+      const target =
+        !sl && !aggregate && useMultiTp && multiTp?.length === 1
+          ? avgPrice *
+            (1 + (this.long ? 1 : -1) * (+multiTp[0].target / 100)) *
+            priceDisplacement
+          : undefined
+      tpOrder.qty = this.splitCloseQty(deal, target ?? tpOrder.price)
+    } else if (this.profitBase) {
       const newQty = this.math.round(
         (origQty * deal.avgPrice) / tpOrder.price,
         precision,
@@ -7031,7 +7144,9 @@ export abstract class Strategy implements StrategyInterface {
     const pureProfit =
       (this.profitBase
         ? base - qty + (quoteTp - quote) / price
-        : quoteTp - quote + (qty - base) * price) *
+        : quoteTp -
+          quote +
+          (this.profitSplit ? base - qty : qty - base) * price) *
         (this.long ? 1 : -1) -
       (d.liquidationPrice ? 0 : commission)
     if (pureProfit !== 0 && Strategy.combo) {

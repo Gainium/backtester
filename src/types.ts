@@ -1328,6 +1328,11 @@ export interface DCABotSettings extends BaseSettings {
   riskReductionValue?: string
   useReinvest?: boolean
   reinvestValue?: string
+  /**
+   * Percent of the net profit kept in base, 1-99; the rest in quote. Spot DCA
+   * with `profitCurrency` quote on a long and base on a short.
+   */
+  profitSplitBase?: string | null
   startBotPriceCondition?: IndicatorStartConditionEnum
   startBotPriceValue?: string
   stopBotPriceCondition?: IndicatorStartConditionEnum
