@@ -5,6 +5,12 @@ All notable changes to the Gainium Backtester library will be documented in this
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.38.0] - 2026-12-19
+
+### Added
+
+- DCA: `profitSplitBase` keeps a share of the take profit in the base asset and takes the rest in quote, in one closing order. The kept amount is rounded down to the pair's lot step, and a deal closed at a loss keeps nothing
+
 ## [1.37.7] - 2026-12-18
 
 ### Fixed
